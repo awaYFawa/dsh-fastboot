@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Fastboot Optimizer",
+    "description": "Cold-start and plugin-read optimizer for DeepSeek Harness with status inspection, one-click apply, cache cleanup, and lossless revert."
+  }
+}

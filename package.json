@@ -1,0 +1,60 @@
+{
+  "name": "@dsh-user/dsh-fastboot",
+  "version": "1.0.0",
+  "description": "DeepSeek Harness 冷启动与插件读取加速：原位等长 ASAR 补丁、L1/L2 V8 二进制磁盘缓存、按需延迟加载与一键无损还原。 / Cold-start and plugin-read optimizer for DeepSeek Harness: byte-length-preserving ASAR patches, L1/L2 V8 binary disk cache, lazy loading, and one-click lossless revert.",
+  "type": "module",
+  "main": "index.js",
+  "bin": {
+    "dsh-fastboot": "./cli.mjs"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cli.mjs",
+    "cordis.patch.yml",
+    "lib/",
+    "runtime/",
+    "locale/*.json",
+    "icon.svg",
+    "assets/icon-180.png",
+    "README.md",
+    "README.en.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "icon": "icon.svg",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "dsh",
+    "fastboot",
+    "performance",
+    "cache"
+  ],
+  "author": "awaYFawa",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/awaYFawa/dsh-fastboot.git"
+  },
+  "homepage": "https://github.com/awaYFawa/dsh-fastboot#readme",
+  "bugs": {
+    "url": "https://github.com/awaYFawa/dsh-fastboot/issues"
+  }
+}

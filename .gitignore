@@ -1,0 +1,133 @@
+# ==============================================================================
+# Secrets, Credentials & Local Environment (NEVER commit real secrets)
+# ==============================================================================
+.env
+.env.*
+!.env.example
+!.env.template
+!.env.sample
+
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.crt.key
+id_rsa
+id_rsa.*
+!id_rsa.pub
+id_ed25519
+id_ed25519.*
+!id_ed25519.pub
+id_ecdsa*
+!id_ecdsa*.pub
+id_dsa*
+!id_dsa*.pub
+
+credentials.json
+*credentials*.json
+*secret*.json
+*secrets*.yml
+*secrets*.yaml
+*secret*.env
+service-account*.json
+.dsh-bridge-cred.json
+.netrc
+token.json
+
+# ==============================================================================
+# OS & Editor / IDE Files
+# ==============================================================================
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+.idea/
+*.iml
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/tasks.json
+*.swp
+*.swo
+*~
+*.bak
+*.orig
+
+# ==============================================================================
+# Node.js / JavaScript / TypeScript
+# ==============================================================================
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+dist/
+build/
+out/
+.next/
+.nuxt/
+.output/
+.svelte-kit/
+coverage/
+.nyc_output/
+.cache/
+*.tsbuildinfo
+
+# ==============================================================================
+# Python
+# ==============================================================================
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+ENV/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.eggs/
+htmlcov/
+
+# ==============================================================================
+# Rust / Go / Compiled Binaries
+# ==============================================================================
+target/
+*.exe
+*.dll
+*.so
+*.dylib
+*.out
+*.test
+
+# ==============================================================================
+# Large Artifacts, AI Model Weights, Logs & Temp Files
+# (For intentionally tracked large assets, configure Git LFS in .gitattributes)
+# ==============================================================================
+*.gguf
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.onnx
+*.h5
+*.parquet
+*.zip
+*.tar.gz
+*.tgz
+*.7z
+*.rar
+
+logs/
+*.log
+tmp/
+temp/
+*.tmp

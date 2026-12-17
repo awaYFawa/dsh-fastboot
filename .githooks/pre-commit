@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+
+HOOK_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+SCRIPT_PATH="$HOOK_DIR/check-staged.mjs"
+
+if command -v cygpath >/dev/null 2>&1; then
+  SCRIPT_PATH="$(cygpath -w "$SCRIPT_PATH")"
+fi
+
+exec node "$SCRIPT_PATH" "$@"

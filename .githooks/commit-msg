@@ -1,0 +1,15 @@
+#!/bin/sh
+set -e
+
+HOOK_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+SCRIPT_PATH="$HOOK_DIR/check-commit-msg.mjs"
+MSG_FILE="$1"
+
+if command -v cygpath >/dev/null 2>&1; then
+  SCRIPT_PATH="$(cygpath -w "$SCRIPT_PATH")"
+  if [ -n "$MSG_FILE" ]; then
+    MSG_FILE="$(cygpath -w "$MSG_FILE")"
+  fi
+fi
+
+exec node "$SCRIPT_PATH" "$MSG_FILE"
