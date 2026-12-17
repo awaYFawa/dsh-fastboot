@@ -17,7 +17,7 @@ A cold-start and plugin-read performance optimizer for DeepSeek Harness Desktop.
 2. **Optional Local Plugin & Env Patches (Layer B · 4 patches)**:
    - Applies only when matching third-party plugins (`billion-context`, `dsh-cost-meter`, `dsh-douyin-browser-local`, `dsh-better-input`) are present; otherwise marked `N/A` and skipped. Automatically creates `.bak-fastboot` backups.
 3. **Built-in Overlay Panel + Standalone CLI**:
-   - Lightweight `shell.overlay` drawer showing ASAR path, backup SHA-256, per-patch status, disk cache size, and one-click Apply / Revert / Clear Cache (Light & Dark themes, zh/en i18n).
+   - Native DSH User Settings page (`settings.section` + `settings.section.icon`) showing ASAR path, backup SHA-256, per-patch status, disk cache size, and one-click Apply / Revert / Clear Cache (Light & Dark themes, zh/en i18n).
    - Standalone CLI: `node cli.mjs [status|apply|revert|clear-cache]`.
 4. **Zero Runtime Dependencies, Zero Build Step, Zero Telemetry**:
    - Uses only Node.js built-ins and host `react`. Plain readable source code, no network requests, no credential access.

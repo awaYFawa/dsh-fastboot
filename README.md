@@ -17,7 +17,7 @@
 2. **可选本地插件与环境加速（Layer B · 4 项）**：
    - 仅当本机已安装对应第三方插件（`billion-context`、`dsh-cost-meter`、`dsh-douyin-browser-local`、`dsh-better-input`）时生效，未安装则自动标记为「不适用」并跳过；修改前自动生成 `.bak-fastboot` 备份。
 3. **内置控制面板 + 独立 CLI**：
-   - 界面右下角挂载轻量入口（`shell.overlay`），提供状态总览、补丁明细、缓存文件体积、一键应用 / 无损还原 / 清理缓存；支持深浅双主题与中英双语。
+   - 集成于 DSH「用户设置 → 极速启动」（`settings.section` + `settings.section.icon`），提供状态总览、补丁明细、缓存文件体积、一键应用 / 无损还原 / 清理缓存；支持深浅双主题与中英双语。
    - 同时提供独立命令行 `node cli.mjs [status|apply|revert|clear-cache]`（Windows 下若运行中的 Harness 锁定了 `app.asar`，可在退出 Harness 后通过 CLI 执行）。
 4. **零外部依赖、零构建、零遥测**：
    - 纯 Node.js 内置模块 + 宿主 `react`，代码完全明文可读，不联网、不读取任何凭据。
@@ -57,7 +57,7 @@ dsh plugin add .
 
 ### 应用优化 / 无损还原
 
-1. **在界面中查看状态与清理缓存**：重启 DeepSeek Harness 后，点击右下角「极速启动」胶囊打开面板。
+1. **在界面中查看状态与清理缓存**：重启 DeepSeek Harness 后，打开「用户设置 → 极速启动」查看补丁状态与缓存体积。
 2. **应用或还原 ASAR 补丁**：
    - 可直接在面板点击「应用优化」/「无损还原」；
    - 若 Windows 提示 `app.asar` 被运行中的 Harness 锁定，请先退出 DeepSeek Harness，再执行：
