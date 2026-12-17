@@ -1,3 +1,3 @@
 - insert:
     - id: fastboot
-      name: '@dsh-user/dsh-fastboot'
+      name: '@YFawa/dsh-fastboot'

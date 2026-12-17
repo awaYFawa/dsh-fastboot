@@ -1,5 +1,5 @@
 /**
- * Self-check test for @dsh-user/dsh-fastboot.
+ * Self-check test for @YFawa/dsh-fastboot.
  * Verifies:
  *   1. All 13 Layer A ASAR patches have replacement byte length <= original byte length.
  *   2. Runtime module exports all required hooks.

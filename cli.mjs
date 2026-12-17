@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Standalone CLI for @dsh-user/dsh-fastboot.
+ * Standalone CLI for @YFawa/dsh-fastboot.
  *
  * Usage:
  *   node cli.mjs status

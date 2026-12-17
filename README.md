@@ -86,7 +86,7 @@ node cli.mjs revert
 卸载前请先执行一次 `node cli.mjs revert` 将 `app.asar` 还原至原始状态，然后再移除插件：
 
 ```powershell
-dsh plugin rm @dsh-user/dsh-fastboot
+dsh plugin rm @YFawa/dsh-fastboot
 ```
 
 ## 开源协议

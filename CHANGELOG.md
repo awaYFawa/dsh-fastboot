@@ -2,7 +2,7 @@
 
 ## 1.0.0
 
-- Initial public release of `@dsh-user/dsh-fastboot`.
+- Initial public release of `@YFawa/dsh-fastboot`.
 - 13 in-place byte-length-preserving `app.asar` patches (Layer A) with dynamic cross-platform runtime resolution (`<DSH_HOME>/storages/.fastboot/rt.cjs`).
 - 4 optional local plugin/env optimizations (Layer B) with automatic `.bak-fastboot` backups.
 - L1 RAM + L2 V8 binary disk cache runtime (`fastboot-runtime.cjs`) with automatic `mtime/size` and plugin-mutation invalidation.

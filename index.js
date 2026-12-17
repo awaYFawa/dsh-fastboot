@@ -1,5 +1,5 @@
 /**
- * Host entry for @dsh-user/dsh-fastboot.
+ * Host entry for @YFawa/dsh-fastboot.
  *
  * Strictly read-only on startup: never modifies app.asar or local plugin files
  * automatically. Registers four same-origin HTTP routes on the DSH Host webServer:

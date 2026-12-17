@@ -1,5 +1,5 @@
 /**
- * @dsh-user/dsh-fastboot — Client settings section bundle (DawnUI precision instrument style)
+ * @YFawa/dsh-fastboot — Client settings section bundle (DawnUI precision instrument style)
  *
  * Mounts inside DSH User Settings (`settings.section` + `settings.section.icon`, id `fastboot`):
  *   - ASAR path & verified original backup SHA-256
@@ -12,7 +12,7 @@
  *   - Bilingual zh / en synced with host locale
  */
 window.__ModuleLoader__.load({
-  id: "@dsh-user/dsh-fastboot",
+  id: "@YFawa/dsh-fastboot",
   factory: (require) => {
     var module = { exports: {} };
     var exports = module.exports;

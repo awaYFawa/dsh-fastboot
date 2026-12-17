@@ -74,7 +74,7 @@ node cli.mjs revert
 Run `node cli.mjs revert` before removing the plugin:
 
 ```powershell
-dsh plugin rm @dsh-user/dsh-fastboot
+dsh plugin rm @YFawa/dsh-fastboot
 ```
 
 ## License
