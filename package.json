@@ -48,7 +48,11 @@
     "dsh",
     "fastboot",
     "performance",
-    "cache"
+    "cache",
+    "startup",
+    "cold-start",
+    "electron",
+    "windows"
   ],
   "author": "awaYFawa",
   "license": "MIT",
