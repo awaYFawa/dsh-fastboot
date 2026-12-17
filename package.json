@@ -1,6 +1,6 @@
 {
   "name": "@YFawa/dsh-fastboot",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "DeepSeek Harness 冷启动与插件读取加速：原位等长 ASAR 补丁、L1/L2 V8 二进制磁盘缓存、按需延迟加载与一键无损还原。 / Cold-start and plugin-read optimizer for DeepSeek Harness: byte-length-preserving ASAR patches, L1/L2 V8 binary disk cache, lazy loading, and one-click lossless revert.",
   "type": "module",
   "main": "index.js",

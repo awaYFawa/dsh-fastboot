@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1
+
+- 插件包名前缀从 `@dsh-user/` 更改为 `@YFawa/`（`@YFawa/dsh-fastboot`）。
+
 ## 1.0.0
 
 - Initial public release of `@YFawa/dsh-fastboot`.

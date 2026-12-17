@@ -3,7 +3,7 @@
 Add **awaYFawa/dsh-fastboot** (`@YFawa/dsh-fastboot`) to `tools`.
 
 - **Repo**: https://github.com/awaYFawa/dsh-fastboot
-- **Package**: `@YFawa/dsh-fastboot` v1.0.0 (`dsh.bundle` + `dsh.client`, zero runtime dependencies, zero build step)
+- **Package**: `@YFawa/dsh-fastboot` v1.0.1 (`dsh.bundle` + `dsh.client`, zero runtime dependencies, zero build step)
 - **Category**: `tools`
 - **Icon**: `assets/icon-180.png` (180×180 PNG hosted on GitHub)
 
