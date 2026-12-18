@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2
+
+- 为全部 4 条 Host HTTP 路由（`/fastboot/status`、`/fastboot/apply`、`/fastboot/revert`、`/fastboot/clear-cache`）补齐 DSH 宿主路由准入门禁：声明 `auth: 'required'`，在 DSH 0.3+ 上校验已准入 `owner` Peer，在 DSH 0.2.x 上回退调用 `connection.requestRejection(req)` / `connection.admit(req)`，缺少准入钩子时默认拒绝（403）；前端请求补齐 `credentials: 'same-origin'`，并声明 `engines.dsh: ">=0.2.3"`。
+
 ## 1.0.1
 
 - 插件包名前缀从 `@dsh-user/` 更改为 `@YFawa/`（`@YFawa/dsh-fastboot`）。

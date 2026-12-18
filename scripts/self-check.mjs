@@ -8,6 +8,7 @@
 
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
 import { ASAR_PATCHES, FB_RT } from '../lib/patches.mjs';
 import { padSameBytes } from '../lib/engine.mjs';
 import { resolvePaths } from '../lib/paths.mjs';
@@ -43,4 +44,9 @@ for (const fn of [
 const paths = resolvePaths();
 assert.ok(typeof paths.dshHome === 'string' && paths.dshHome.length > 0, 'dshHome resolved');
 
-console.log(`self-check OK: ${ASAR_PATCHES.length} ASAR patches verified, runtime exports OK.`);
+const hostSrc = readFileSync(new URL('../index.js', import.meta.url), 'utf8');
+assert.ok(hostSrc.includes("auth: 'required'"), 'Host routes must declare auth: required');
+assert.ok(hostSrc.includes('requestRejection') && hostSrc.includes('.admit('), 'Host routes must enforce connection admission');
+assert.ok(hostSrc.includes('route admission unavailable'), 'Host routes must fail closed when admission is unavailable');
+
+console.log(`self-check OK: ${ASAR_PATCHES.length} ASAR patches verified, runtime exports OK, route admission OK.`);

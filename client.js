@@ -309,7 +309,7 @@ window.__ModuleLoader__.load({
       }, []);
 
       var fetchStatus = useCallback(function () {
-        return fetch("/fastboot/status", { cache: "no-store" })
+        return fetch("/fastboot/status", { cache: "no-store", credentials: "same-origin" })
           .then(function (r) { return r.json(); })
           .then(function (json) {
             if (json && json.ok) setData(json);
@@ -328,7 +328,7 @@ window.__ModuleLoader__.load({
         lastActionRef.current = { endpoint: endpoint, opName: opName };
         beginOp(opName);
         setNotice(null);
-        fetch(endpoint, { method: "POST" })
+        fetch(endpoint, { method: "POST", credentials: "same-origin" })
           .then(function (r) {
             return r.json().then(function (j) { return { status: r.status, body: j }; });
           })
