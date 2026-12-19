@@ -26,7 +26,9 @@ try {
   } else if (cmd === 'revert') {
     console.log(JSON.stringify(revertAll(only), null, 2));
   } else if (cmd === 'clear-cache') {
-    console.log(JSON.stringify(clearCache(), null, 2));
+    const result = clearCache();
+    console.log(JSON.stringify(result, null, 2));
+    if (!result.ok) process.exitCode = 1;
   } else {
     console.error('Usage: node cli.mjs [status|apply|revert|clear-cache]');
     process.exit(1);

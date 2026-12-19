@@ -41,20 +41,24 @@ window.__ModuleLoader__.load({
         copyCmd: "复制命令",
         copied: "已复制",
         loading: "正在读取状态…",
+        statusFailed: "读取状态失败",
         working: "处理中…",
         restartBanner: "补丁状态已更新，请重启 DeepSeek Harness 以完整生效。",
         cacheCleared: "已清理磁盘缓存",
+        cacheRemoved: "已删除",
         statPatches: "生效补丁",
         statCache: "磁盘缓存",
         statBackup: "原始备份",
-        backupOk: "已找到备份",
-        backupNone: "尚未创建",
+        backupOk: "备份存在",
+        backupNone: "未找到备份",
+        verified: "本次操作已验证",
+        unverified: "未验证",
         runtimeActive: "宿主运行时已激活",
         runtimeInactive: "宿主运行时未激活",
         pathsTitle: "环境与路径",
         dshHome: "DSH 目录",
         asarPath: "ASAR 路径",
-        backupSha: "备份 SHA-256",
+        backupSha: "清单摘要 SHA-256",
         notFound: "未检测到",
         layerATitle: "核心 ASAR 等长补丁（Layer A）",
         layerBTitle: "本地插件与环境加速（Layer B · 可选）",
@@ -85,20 +89,24 @@ window.__ModuleLoader__.load({
         copyCmd: "Copy CLI",
         copied: "Copied",
         loading: "Inspecting status…",
+        statusFailed: "Could not load status",
         working: "Working…",
         restartBanner: "Patch state updated. Restart DeepSeek Harness for changes to take full effect.",
         cacheCleared: "Disk cache cleared",
+        cacheRemoved: "Removed",
         statPatches: "Active Patches",
         statCache: "Disk Cache",
         statBackup: "Original Backup",
         backupOk: "Backup found",
-        backupNone: "Not Created",
+        backupNone: "Backup not found",
+        verified: "Verified during this operation",
+        unverified: "Unverified",
         runtimeActive: "Host runtime active",
         runtimeInactive: "Host runtime inactive",
         pathsTitle: "Environment & Paths",
         dshHome: "DSH Home",
         asarPath: "ASAR Path",
-        backupSha: "Backup SHA-256",
+        backupSha: "Manifest SHA-256 record",
         notFound: "Not found",
         layerATitle: "Core ASAR Patches (Layer A)",
         layerBTitle: "Local Plugin & Env Patches (Layer B · Optional)",
@@ -314,17 +322,24 @@ window.__ModuleLoader__.load({
         setShowSpinner(false);
       }, []);
 
-      var fetchStatus = useCallback(function () {
-        return fetch("/fastboot/status", { cache: "no-store", credentials: "same-origin" })
-          .then(function (r) { return r.json(); })
-          .then(function (json) {
-            if (json && json.ok) setData(json);
-            return json;
-          })
-          .catch(function (err) {
-            setErrorInfo({ message: String((err && err.message) || err), code: "NETWORK" });
-          });
-      }, []);
+      var fetchStatus = useCallback(async function () {
+        beginOp("status");
+        try {
+          var response = await fetch("/fastboot/status", { cache: "no-store", credentials: "same-origin" });
+          var json = await response.json();
+          if (!response.ok || !json || json.ok !== true || !json.summary ||
+              !Number.isInteger(json.summary.patched) || !Number.isInteger(json.summary.applicable) ||
+              !Array.isArray(json.patches) || !Array.isArray(json.pluginPatches)) {
+            throw new Error((json && json.error) || (response.ok ? "Invalid status JSON" : "HTTP " + response.status));
+          }
+          setData(json);
+        } catch (err) {
+          setData(null);
+          setErrorInfo({ message: String((err && err.message) || err), opName: "status" });
+        } finally {
+          endOp();
+        }
+      }, [beginOp, endOp]);
 
       useEffect(function () {
         fetchStatus();
@@ -341,16 +356,19 @@ window.__ModuleLoader__.load({
           })
           .then(function (res) {
             endOp();
+            if (res.body && res.body.status) setData(res.body.status);
             if (!res.body || !res.body.ok) {
+              var partial = opName === "clear" && res.body && res.body.failures
+                ? t.cacheRemoved + " " + res.body.removedFiles + " " + t.filesUnit + " (" + formatBytes(res.body.freedBytes) + "). "
+                : "";
               setErrorInfo({
-                message: (res.body && res.body.error) || ("HTTP " + res.status),
+                message: partial + ((res.body && res.body.error) || ("HTTP " + res.status)),
                 code: (res.body && res.body.code) || "ERROR",
                 opName: opName,
               });
               return;
             }
-            if (res.body.status) setData(res.body.status);
-            else fetchStatus();
+            if (!res.body.status) fetchStatus();
             if (opName === "clear") {
               setNotice(t.cacheCleared + " (" + formatBytes(res.body.freedBytes || 0) + ")");
             } else if (res.body.restartRequired) {
@@ -361,7 +379,7 @@ window.__ModuleLoader__.load({
             endOp();
             setErrorInfo({ message: String((err && err.message) || err), code: "NETWORK", opName: opName });
           });
-      }, [only, beginOp, endOp, fetchStatus, t.cacheCleared, t.restartBanner]);
+      }, [only, beginOp, endOp, fetchStatus, t]);
 
       var copyCli = useCallback(function (cmd) {
         try {
@@ -372,6 +390,7 @@ window.__ModuleLoader__.load({
       }, []);
 
       var summary = data && data.summary;
+      var verified = data && data.backupExists && data.backupSha256 && data.backupVerified === true && !busy && !errorInfo;
       var dotState = !summary ? "idle" : summary.fullyApplied ? "ok" : summary.patched > 0 || summary.legacyPatched > 0 ? "warn" : "idle";
       var badgeText = summary ? summary.patched + "/" + summary.applicable : "";
       var hasLegacy = Boolean(summary && summary.legacyPatched > 0);
@@ -398,7 +417,11 @@ window.__ModuleLoader__.load({
             h("div", { className: "fb-hdr-sub" }, t.subtitle)
           )
         ),
-        !data
+        !data && errorInfo
+          ? h("div", { role: "alert", className: "fb-banner fb-banner-err" },
+              h("div", null, t.statusFailed + " · " + errorInfo.message),
+              h("button", { type: "button", className: "fb-btn", disabled: Boolean(busy), onClick: fetchStatus }, t.retry))
+          : !data
           ? h("div", { style: { color: "var(--fb-fg2)", padding: "8px 2px" } }, t.loading)
           : h(
               React.Fragment,
@@ -425,7 +448,7 @@ window.__ModuleLoader__.load({
                   { className: "fb-card" },
                   h("div", { className: "fb-card-lbl" }, t.statBackup),
                   h("div", { className: "fb-card-val", style: { fontSize: "13.5px", paddingTop: "3px" } }, data.backupExists ? t.backupOk : t.backupNone),
-                  h("div", { className: "fb-card-sub fb-num" }, data.backupSha256 ? data.backupSha256.slice(0, 12) + "…" : "—")
+                  h("div", { className: "fb-card-sub" }, verified ? t.verified : t.unverified)
                 )
               ),
               h(
@@ -446,7 +469,7 @@ window.__ModuleLoader__.load({
                   {
                     type: "button",
                     className: "fb-btn fb-btn-danger",
-                    disabled: Boolean(busy) || !(data && data.backupExists),
+                    disabled: Boolean(busy) || !data.backupExists || !data.backupSha256,
                     onClick: function () { runAction("/fastboot/revert", "revert"); },
                   },
                   busy === "revert" && showSpinner ? t.working : t.revert

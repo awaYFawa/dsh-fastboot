@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { runInNewContext } from 'node:vm';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { fixture, put } from './fixture.mjs';
-import { applyAll, inspectStatus, revertAll, sha256File } from '../lib/engine.mjs';
+import { applyAll, clearCache, inspectStatus, revertAll, sha256File } from '../lib/engine.mjs';
 import { ASAR_PATCHES, buildPluginPatches } from '../lib/patches.mjs';
-import { encodeManifest, padSameBytes } from '../lib/archive.mjs';
+import { encodeManifest, padSameBytes, scan } from '../lib/archive.mjs';
 import { resolvePaths } from '../lib/paths.mjs';
 
 const require = createRequire(import.meta.url);
@@ -21,10 +23,10 @@ function runtime() {
 }
 
 function isolated(name, run) {
-  test(name, async () => {
+  test(name, async t => {
     const f = fixture();
     try {
-      await run(f, resolvePaths());
+      await run(f, resolvePaths(), t);
     } finally {
       delete globalThis.__dshFB;
       f.cleanup();
@@ -216,4 +218,300 @@ isolated('F6 known ESM revision retains chromium API and loads on first use', as
   assert.ok(fs.existsSync(loaded));
   revertAll();
   assert.equal(fs.readFileSync(f.plugin, 'utf8'), src);
+});
+
+isolated('F7 count only successful unlinks, including runtime caches and cost meter', (f, p, t) => {
+  const rt = globalThis.__dshFB = runtime();
+  const host = { profile: { dir: f.profile, installAnchor: f.plugin } };
+  rt.readBundlesCached(host, null, () => [{ name: 'old' }]);
+  const disk = path.join(p.cacheDir, 'read-bundles.v8bin');
+  const bytes = fs.statSync(disk).size;
+  const readOnly = path.join(p.cacheDir, 'readonly');
+  put(readOnly, 'abc');
+  put(p.costMeterCacheFile, '12345');
+  put(path.join(p.cacheDir, 'other'), '你好');
+  fs.chmodSync(readOnly, 0o444);
+  // Windows/libuv may remove a read-only file, POSIX checks directory permissions.
+  // Inject the denial at unlink, after a successful stat on both platforms.
+  const unlink = fs.unlinkSync;
+  const denied = t.mock.method(fs, 'unlinkSync', file => {
+    if (file === readOnly) throw Object.assign(new Error('read-only'), { code: 'EPERM' });
+    if (file === p.costMeterCacheFile) throw Object.assign(new Error('locked'), { code: 'EBUSY' });
+    unlink(file);
+  });
+  try {
+    const result = clearCache();
+    assert.equal(result.ok, false);
+    assert.equal(result.removedFiles, 2);
+    assert.equal(result.freedBytes, bytes + 6);
+    assert.deepEqual(result.failures.map(e => [e.path, e.code]), [[readOnly, 'EPERM'], [p.costMeterCacheFile, 'EBUSY']]);
+    assert.equal(result.status.cache.totalBytes, 3);
+    assert.equal(fs.readFileSync(p.costMeterCacheFile, 'utf8'), '12345');
+    assert.ok(!fs.existsSync(disk));
+  } finally {
+    denied.mock.restore();
+    fs.chmodSync(readOnly, 0o644);
+  }
+  const retry = clearCache();
+  assert.equal(retry.ok, true);
+  assert.equal(retry.removedFiles, 2);
+  assert.equal(retry.freedBytes, 8);
+  assert.deepEqual(retry.failures, []);
+  assert.equal(clearCache().removedFiles, 0);
+  assert.equal(rt.readBundlesCached(host, null, () => [{ name: 'new' }])[0].name, 'new');
+});
+
+isolated('F7 CLI reports partial cleanup with a held file handle and succeeds after release', (f, p) => {
+  const file = path.join(p.cacheDir, 'held');
+  put(file, 'held');
+  put(p.costMeterCacheFile, 'ok');
+  const cli = fileURLToPath(new URL('../cli.mjs', import.meta.url));
+  const opts = { cwd: f.dir, encoding: 'utf8', windowsHide: true, timeout: 15000 };
+  let result;
+  if (process.platform === 'win32') {
+    const script = `$ErrorActionPreference = 'Stop'
+      [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+      $handle = [IO.File]::Open($env:HELD_FILE, 'Open', 'Read', 'Read')
+      try { & $env:TEST_NODE $env:TEST_CLI clear-cache } finally { $handle.Dispose() }
+      exit $LASTEXITCODE`;
+    result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
+      { ...opts, env: { ...process.env, HELD_FILE: file, TEST_NODE: process.execPath, TEST_CLI: cli } });
+  } else {
+    // POSIX permits unlink of an open file. Inject the sharing violation in the CLI process.
+    const script = `import fs from 'node:fs';
+      const fd = fs.openSync(process.env.HELD_FILE, 'r');
+      const unlink = fs.unlinkSync;
+      fs.unlinkSync = file => {
+        if (file === process.env.HELD_FILE) throw Object.assign(new Error('locked'), {code:'EBUSY'});
+        unlink(file);
+      };
+      try { await import(${JSON.stringify(pathToFileURL(cli).href)}); } finally { fs.closeSync(fd); }`;
+    result = spawnSync(process.execPath, ['--input-type=module', '-e', script, cli, 'clear-cache'],
+      { ...opts, env: { ...process.env, HELD_FILE: file } });
+  }
+  assert.equal(result.status, 1, result.stderr);
+  const failed = JSON.parse(result.stdout);
+  assert.equal(failed.ok, false);
+  assert.equal(failed.removedFiles, 1);
+  assert.equal(failed.freedBytes, 2);
+  assert.equal(failed.failures.length, 1);
+  assert.equal(failed.failures[0].path, file);
+  assert.match(failed.failures[0].code, /^(EBUSY|EPERM|EACCES)$/);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'held');
+  const retry = spawnSync(process.execPath, [cli, 'clear-cache'], opts);
+  assert.equal(retry.status, 0, retry.stderr);
+  assert.equal(JSON.parse(retry.stdout).freedBytes, 4);
+  assert.ok(!fs.existsSync(file));
+});
+
+isolated('F7 invalid paths, non-files and status errors preserve cleanup results', (f, p) => {
+  process.env.DSH_ASAR_PATH = f.dir;
+  assert.equal(inspectStatus().asarPath, null);
+  assert.ok(inspectStatus().warnings.some(w => w.includes('DSH_ASAR_PATH')));
+  assert.throws(() => applyAll(), { code: 'ASAR_NOT_FOUND' });
+  process.env.DSH_ASAR_PATH = f.asar;
+  put(p.cacheDir, 'not a directory');
+  fs.mkdirSync(p.costMeterCacheFile, { recursive: true });
+  const invalid = clearCache();
+  assert.equal(invalid.ok, false);
+  assert.equal(invalid.freedBytes, 0);
+  assert.equal(invalid.removedFiles, 0);
+  assert.deepEqual(invalid.failures.map(e => e.path), [p.cacheDir, p.costMeterCacheFile]);
+  assert.equal(invalid.failures[0].code, 'ENOTDIR');
+  assert.ok(invalid.status.warnings.length);
+  fs.unlinkSync(p.cacheDir);
+  fs.rmdirSync(p.costMeterCacheFile);
+  put(p.costMeterCacheFile, 'ok');
+  put(f.asar, 'broken');
+  const result = clearCache();
+  assert.equal(result.freedBytes, 2);
+  assert.match(result.statusError, /archive/);
+});
+
+isolated('F7 denied directory listing is visible after a committed revert', (f, p, t) => {
+  applyAll();
+  const file = path.join(p.cacheDir, 'retained');
+  put(file, 'data');
+  const list = fs.readdirSync;
+  t.mock.method(fs, 'readdirSync', (dir, ...args) => {
+    if (dir === p.cacheDir) throw Object.assign(new Error('access denied'), { code: 'EACCES' });
+    return list(dir, ...args);
+  });
+  const result = revertAll();
+  assert.ok(result.ok);
+  assert.deepEqual(fs.readFileSync(f.asar), f.original);
+  assert.match(result.warnings.join(), /EACCES/);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'data');
+  const cleanup = clearCache();
+  assert.equal(cleanup.ok, false);
+  assert.equal(cleanup.failures[0].path, p.cacheDir);
+  assert.equal(cleanup.freedBytes, 0);
+});
+
+isolated('F7 backup existence, manifest digest and verification are independent', (f, p) => {
+  assert.equal(inspectStatus().backupExists, false);
+  put(p.backupPath, 'legacy');
+  const legacy = inspectStatus();
+  assert.equal(legacy.backupExists, true);
+  assert.equal(legacy.backupSha256, null);
+  assert.equal(legacy.backupVerified, false);
+  fs.unlinkSync(p.backupPath);
+  const applied = applyAll().status;
+  assert.equal(applied.backupVerified, true);
+  assert.equal(applied.backupSha256, sha256File(applied.backupPath));
+  assert.equal(inspectStatus().backupVerified, false);
+  assert.equal(revertAll().status.backupVerified, true);
+  put(applied.backupPath, 'broken');
+  assert.equal(inspectStatus().backupVerified, false);
+  assert.throws(() => applyAll(), /SHA-256 mismatch/);
+  fs.unlinkSync(applied.backupPath);
+  const missing = inspectStatus();
+  assert.equal(missing.backupExists, false);
+  assert.equal(missing.backupVerified, false);
+  assert.equal(missing.backupSha256, applied.backupSha256);
+  assert.ok(missing.warnings.some(w => w.includes('backup missing')));
+  fs.mkdirSync(applied.backupPath);
+  assert.equal(inspectStatus().backupExists, false);
+  assert.match(inspectStatus().warnings.join(), /regular file/);
+});
+
+isolated('F7 repeated bad backup parses and hash read errors close every descriptor', (f, p, t) => {
+  const backup = applyAll().status.backupPath;
+  put(backup, Buffer.alloc(140000));
+  const open = fs.openSync, close = fs.closeSync, read = fs.readSync;
+  const live = new Set();
+  let opened = 0;
+  t.mock.method(fs, 'openSync', (file, ...args) => {
+    const fd = open(file, ...args);
+    if (file === backup) { live.add(fd); opened++; }
+    return fd;
+  });
+  t.mock.method(fs, 'closeSync', fd => {
+    close(fd);
+    live.delete(fd);
+  });
+  for (let i = 0; i < 16; i++) {
+    assert.equal(inspectStatus().backupVerified, false);
+    assert.throws(() => scan(backup), /Invalid ASAR/);
+    assert.equal(live.size, 0);
+  }
+  t.mock.method(fs, 'readSync', (fd, ...args) => {
+    if (live.has(fd)) throw Object.assign(new Error('read failure'), { code: 'EIO' });
+    return read(fd, ...args);
+  });
+  for (let i = 0; i < 16; i++) {
+    assert.throws(() => revertAll(), { code: 'EIO' });
+    assert.equal(live.size, 0);
+  }
+  assert.equal(opened, 32);
+});
+
+// Drive the registered settings component with a tiny in-memory host and hook
+// state. No browser, real DSH connection, or network access is involved.
+function settings(fetch, lang = 'zh') {
+  let section, mount, cursor, tree;
+  const state = [];
+  const react = {
+    Component: class {},
+    Fragment: 'fragment',
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useCallback: fn => fn,
+    useEffect: fn => { mount = fn; },
+    useRef: initial => state[cursor++] ??= { current: initial },
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in state)) state[index] = initial;
+      return [state[index], value => { state[index] = value; }];
+    },
+  };
+  const slots = {
+    inject: (_, fn) => fn(),
+    register(info, fn) {
+      if (info.name === 'settings.section') section = fn().children[0].type;
+    },
+  };
+  const ctx = {
+    get: key => key === 'slots' ? slots : { lang },
+    effect(fn, name) { if (name.includes('settings.section')) fn(); },
+  };
+  const loader = { load: ({ factory }) => factory(() => react).apply(ctx) };
+  runInNewContext(fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8'), {
+    window: { __ModuleLoader__: loader }, fetch, setTimeout, clearTimeout,
+    setInterval: fn => fn(), clearInterval() {},
+  });
+  const render = () => { cursor = 0; tree = section(); };
+  function* nodes(node) {
+    if (Array.isArray(node)) {
+      for (const item of node) yield* nodes(item);
+    } else if (node != null) {
+      yield node;
+      if (node.children) yield* nodes(node.children);
+    }
+  }
+  render();
+  mount();
+  return {
+    async settle() { await delay(0); render(); },
+    text: () => [...nodes(tree)].filter(n => typeof n === 'string').join(' '),
+    button: label => [...nodes(tree)].find(n => n.type === 'button' && n.children.includes(label))?.props,
+  };
+}
+
+const response = (body, status = 200) => ({ status, ok: status < 400, json: async () => body });
+isolated('F7 initial JSON, HTTP and network errors exit loading and retry only status', async () => {
+  for (const [error, message] of [
+    [() => response({ ok: false, error: 'status unavailable' }), 'status unavailable'],
+    [() => response({ ok: true }), 'Invalid status JSON'],
+    [() => response(null, 503), 'HTTP 503'],
+    [() => ({ ok: true, json: async () => JSON.parse('{') }), 'JSON'],
+    [() => Promise.reject(new Error('offline')), 'offline'],
+  ]) {
+    const calls = [];
+    const ui = settings(async (url, opts) => {
+      calls.push([url, opts.method || 'GET']);
+      return calls.length === 1 ? error() : response({ ok: true, ...inspectStatus() });
+    });
+    await ui.settle();
+    assert.match(ui.text(), /读取状态失败/);
+    assert.ok(ui.text().includes(message), ui.text());
+    assert.doesNotMatch(ui.text(), /正在读取状态/);
+    assert.equal(ui.button('重试').disabled, false);
+    await ui.button('重试').onClick();
+    await ui.settle();
+    assert.match(ui.text(), /未找到备份/);
+    assert.doesNotMatch(ui.text(), /读取状态失败|正在读取状态/);
+    assert.deepEqual(calls, Array(2).fill(['/fastboot/status', 'GET']));
+  }
+});
+
+isolated('F7 panel labels manifest digest, verified action, refresh and incomplete cleanup', async (f, p) => {
+  put(p.backupPath, 'legacy');
+  const ui = settings(async url => {
+    if (url === '/fastboot/apply') return response(applyAll());
+    if (url === '/fastboot/clear-cache') return response(clearCache());
+    return response({ ok: true, ...inspectStatus() });
+  });
+  await ui.settle();
+  assert.match(ui.text(), /备份存在 未验证/);
+  assert.equal(ui.button('无损还原').disabled, true);
+  fs.unlinkSync(p.backupPath);
+  ui.button('应用优化').onClick();
+  await ui.settle();
+  assert.match(ui.text(), /备份存在 本次操作已验证/);
+  assert.match(ui.text(), /清单摘要 SHA-256 [a-f0-9]{64}/);
+  assert.equal(ui.button('无损还原').disabled, false);
+  ui.button('刷新').onClick();
+  await ui.settle();
+  assert.match(ui.text(), /备份存在 未验证/);
+  put(p.cacheDir, 'wrong path');
+  put(p.costMeterCacheFile, '123');
+  ui.button('清理缓存').onClick();
+  await ui.settle();
+  assert.match(ui.text(), /已删除 1 个文件 \(3 B\).*ENOTDIR/);
+  assert.doesNotMatch(ui.text(), /已清理磁盘缓存/);
+  fs.unlinkSync(p.cacheDir);
+  ui.button('重试').onClick();
+  await ui.settle();
+  assert.match(ui.text(), /已清理磁盘缓存/);
+  assert.doesNotMatch(ui.text(), /ENOTDIR/);
 });
