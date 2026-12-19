@@ -8,8 +8,7 @@
  * - Uses original-fs for immutable ASAR container stat (fixes Electron's Date.now()
  *   ASAR mtime behavior so Chromium HTTP + V8 bytecode caches hit across cold restarts).
  * - Uses node:v8 serialize/deserialize for sub-3ms cold disk cache hydration.
- * - Zero background processes. 100% auto-invalidated on any file mtime/size change
- *   or plugin manager mutation.
+ * - Hot reads revalidate on TTL expiry or plugin manager mutation.
  */
 const fs = require('node:fs');
 let origFs = fs;
@@ -17,6 +16,7 @@ try { origFs = require('original-fs'); } catch {}
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { fileURLToPath } = require('node:url');
 const v8 = require('node:v8');
 
 function resolveDshHome() {
@@ -29,7 +29,7 @@ const CACHE_DIR = path.join(DSH_HOME, 'storages', '.fastboot-cache');
 const BUNDLES_CACHE_FILE = path.join(CACHE_DIR, 'read-bundles.v8bin');
 const META_CACHE_FILE = path.join(CACHE_DIR, 'plugin-meta.v8bin');
 const BOOT_CACHE_FILE = path.join(CACHE_DIR, 'profile-boot.v8bin');
-const CACHE_VERSION = 4;
+const CACHE_VERSION = 5;
 
 function ensureCacheDir() {
   try { fs.mkdirSync(CACHE_DIR, { recursive: true }); } catch {}
@@ -41,30 +41,21 @@ function resolveAsarOuter(p) {
   return m ? m[1] : null;
 }
 
-const asarStatCache = new Map();
 function getAsarOuterStat(asarPath) {
-  let hit = asarStatCache.get(asarPath);
-  if (hit !== undefined) return hit;
-  try {
-    const s = origFs.statSync(asarPath);
-    hit = { mtimeMs: s.mtimeMs, ctimeMs: s.ctimeMs, size: s.size };
-  } catch {
-    hit = null;
-  }
-  asarStatCache.set(asarPath, hit);
-  return hit;
+  try { return origFs.statSync(asarPath); } catch { return null; }
 }
 
 function statStamp(p) {
   try {
+    if (!p) return null;
     const outer = resolveAsarOuter(p);
     if (outer) {
       const oStat = getAsarOuterStat(outer);
       const iStat = fs.statSync(p);
-      return oStat ? `asar:${oStat.mtimeMs}:${oStat.size}:${iStat.size}` : `0:${iStat.size}`;
+      return oStat ? `asar:${oStat.mtimeMs}:${oStat.ctimeMs}:${oStat.size}:${iStat.size}` : `0:${iStat.size}`;
     }
     const s = fs.statSync(p);
-    return `${s.mtimeMs}:${s.size}`;
+    return `${s.mtimeMs}:${s.ctimeMs}:${s.size}`;
   } catch {
     return '0';
   }
@@ -109,95 +100,137 @@ function readV8Safe(filePath) {
   }
 }
 
-function computeProfileFingerprint(profileDir, installAnchor, extraKey = '') {
-  const dshHome = process.env.DSH_HOME || path.dirname(path.dirname(profileDir)) || DSH_HOME;
-  const parts = [
-    `v=${CACHE_VERSION}`,
-    `pkg=${statStamp(path.join(profileDir, 'package.json'))}`,
-    `cmp=${statStamp(path.join(profileDir, 'compatibility.json'))}`,
-    `pat=${statStamp(path.join(profileDir, 'cordis.patch.yml'))}`,
-    `hpt=${statStamp(path.join(dshHome, 'cordis.patch.yml'))}`,
-    `nm=${statStamp(path.join(profileDir, 'node_modules'))}`,
-    `ins=${statStamp(installAnchor)}`,
-  ];
-  if (extraKey) parts.push(extraKey);
-  return parts.join('|');
+function canonical(file) {
+  try { return fs.realpathSync.native(file); } catch { return path.resolve(file); }
 }
 
-// ============================================================================
-// 1. PluginManager.readBundles(only) — L1 RAM (~2us hot) + L2 V8 Binary Disk (~2ms cold)
-// ============================================================================
-let bundlesL1 = null;
-const BUNDLES_HOT_TTL_MS = 1000;
+const HOST = [CACHE_VERSION, DSH_HOME, canonical(process.execPath), process.versions.node,
+  process.versions.electron, process.versions.v8, process.resourcesPath];
 
-function invalidateBundles() {
-  bundlesL1 = null;
-  profileDirL1 = null;
-  bootCacheMem = null;
-  try { fs.unlinkSync(BUNDLES_CACHE_FILE); } catch {}
-  metaL1Loaded = false;
+function computeProfileFingerprint(dir, anchor, extra) {
+  const profile = canonical(dir);
+  const pkg = path.join(profile, 'package.json');
+  const parts = [HOST, profile, anchor && canonical(anchor), statStamp(anchor), extra,
+    statStamp(pkg), statStamp(path.join(profile, 'compatibility.json')),
+    statStamp(path.join(profile, 'cordis.patch.yml')), statStamp(path.join(DSH_HOME, 'cordis.patch.yml')),
+    statStamp(path.join(profile, 'node_modules'))];
+  // link: and file: paths are relative to the declaring package, never the process cwd.
+  if (fs.existsSync(pkg)) {
+    const { dependencies } = JSON.parse(fs.readFileSync(pkg, 'utf8'));
+    for (const [name, spec] of Object.entries(dependencies || {})) {
+      if (typeof spec !== 'string' || !/^(link|file):/.test(spec)) continue;
+      const target = canonical(path.resolve(profile, spec.slice(5)));
+      parts.push([name, target, statStamp(path.join(target, 'package.json'))]);
+    }
+  }
+  return JSON.stringify(parts);
+}
+
+const HOT_MS = 1000;
+let generation = 0;
+let bundlesL1 = new WeakMap();
+let lastBundle;
+let profileDirL1;
+// Only one manager/profile pair may hydrate a given disk entry in this process.
+// Other instances can have different in-memory loader state even at identical paths.
+const diskOwners = new Map();
+
+function invalidateBundles({ memoryOnly = false } = {}) {
+  generation++;
+  bundlesL1 = new WeakMap();
+  lastBundle = profileDirL1 = bootCacheMem = null;
+  diskOwners.clear();
+  metaL1Loaded = metaDirty = false;
   metaL1Map.clear();
-  try { fs.unlinkSync(META_CACHE_FILE); } catch {}
-  try { fs.unlinkSync(BOOT_CACHE_FILE); } catch {}
+  metaProfiles.clear();
+  clearTimeout(metaFlushTimer);
+  metaFlushTimer = null;
+  if (!memoryOnly) {
+    for (const file of [BUNDLES_CACHE_FILE, META_CACHE_FILE, BOOT_CACHE_FILE]) {
+      try { fs.unlinkSync(file); } catch {}
+    }
+  }
 }
 
-function filterBundles(bundles, byName, only) {
-  if (only === undefined || only === null) return bundles;
+function filterBundles(entry, only) {
+  if (only == null) return entry.bundles;
   const out = [];
   for (const name of only) {
-    const hit = byName.get(name);
+    const hit = entry.byName.get(name);
     if (hit !== undefined) out.push(hit);
   }
   return out;
 }
 
-function hydrateBundlesL1(fp, bundles) {
-  const byName = new Map();
-  for (const b of bundles) byName.set(b.name, b);
-  bundlesL1 = { fp, bundles, byName, verifiedAt: Date.now() };
-  return bundlesL1;
+function readBundlesCached(self, only, computeFull) {
+  const profile = self?.profile;
+  if (!profile?.dir || !profile.installAnchor) return computeFull(only);
+  const hit = lastBundle;
+  if (hit && hit.host === self && hit.profile === profile && hit.name === profile.name && hit.hostId === self.id &&
+      hit.dir === profile.dir && hit.anchor === profile.installAnchor &&
+      hit.version === profile.version && hit.hostVersion === self.version &&
+      performance.now() < hit.until) {
+    return only == null ? hit.bundles : filterBundles(hit, only);
+  }
+  return lookupBundles(self, profile, only, computeFull);
 }
 
-function readBundlesCached(self, only, computeFull) {
+function lookupBundles(host, profile, only, computeFull) {
+  const { dir, installAnchor: anchor, version, name } = profile;
+  const { version: hostVersion, id: hostId } = host;
+  let fp, disk, owner, entries;
   try {
-    if (bundlesL1 && (Date.now() - bundlesL1.verifiedAt) < BUNDLES_HOT_TTL_MS) {
-      return filterBundles(bundlesL1.bundles, bundlesL1.byName, only);
+    entries = bundlesL1.get(host);
+    if (!entries) bundlesL1.set(host, entries = new WeakMap());
+    const cached = entries.get(profile);
+    if (cached && cached.hostId === hostId && cached.name === name && cached.dir === dir && cached.anchor === anchor &&
+        cached.version === version && cached.hostVersion === hostVersion && performance.now() < cached.until) {
+      lastBundle = cached;
+      return filterBundles(cached, only);
     }
-    const profile = self && self.profile;
-    if (!profile || !profile.dir || !profile.installAnchor) {
-      return computeFull(only);
+    let count = 0;
+    const loader = host.ctx?.loader;
+    if (typeof loader?.entries === 'function') {
+      for (const _ of loader.entries()) count++;
     }
-    let loaderCount = 0;
-    try {
-      const loader = self.ctx && self.ctx.loader;
-      if (loader && typeof loader.entries === 'function') {
-        for (const _ of loader.entries()) loaderCount++;
-      }
-    } catch {}
-    const fp = computeProfileFingerprint(profile.dir, profile.installAnchor, `lc=${loaderCount}`);
-
-    if (bundlesL1 && bundlesL1.fp === fp) {
-      bundlesL1.verifiedAt = Date.now();
-      return filterBundles(bundlesL1.bundles, bundlesL1.byName, only);
+    fp = computeProfileFingerprint(dir, anchor, [hostId, hostVersion, name, version, count]);
+    if (cached?.fp === fp) {
+      cached.until = performance.now() + HOT_MS;
+      lastBundle = cached;
+      return filterBundles(cached, only);
     }
-
-    const disk = readV8Safe(BUNDLES_CACHE_FILE);
-    if (disk && disk.byFp && Array.isArray(disk.byFp[fp])) {
-      const l1 = hydrateBundlesL1(fp, disk.byFp[fp]);
-      return filterBundles(l1.bundles, l1.byName, only);
+    disk = readV8Safe(BUNDLES_CACHE_FILE)?.byFp || {};
+    owner = diskOwners.get(fp);
+    if (!owner) {
+      owner = { host: new WeakRef(host), profile: new WeakRef(profile) };
+      diskOwners.set(fp, owner);
     }
-
-    const full = computeFull(undefined);
-    const l1 = hydrateBundlesL1(fp, full);
-    const nextByFp = (disk && disk.byFp && typeof disk.byFp === 'object') ? { ...disk.byFp } : {};
-    const keys = Object.keys(nextByFp);
-    if (keys.length >= 3) delete nextByFp[keys[0]];
-    nextByFp[fp] = full;
-    atomicWriteV8(BUNDLES_CACHE_FILE, { byFp: nextByFp });
-    return filterBundles(l1.bundles, l1.byName, only);
+    if (owner.host.deref() !== host || owner.profile.deref() !== profile) disk = null;
   } catch {
     return computeFull(only);
   }
+
+  const fromDisk = Array.isArray(disk?.[fp]);
+  const epoch = generation;
+  const bundles = fromDisk ? disk[fp] : computeFull(undefined);
+  if (!Array.isArray(bundles)) return bundles;
+  const byName = new Map();
+  for (const b of bundles) byName.set(b.name, b);
+  const entry = { host, profile, dir, anchor, version, hostVersion, name, hostId, fp, bundles, byName,
+    until: performance.now() + HOT_MS };
+  if (generation === epoch) {
+    entries.set(profile, entry);
+    lastBundle = entry;
+    if (disk && !fromDisk) {
+      disk[fp] = bundles;
+      for (const old of Object.keys(disk).slice(0, -3)) {
+        delete disk[old];
+        diskOwners.delete(old);
+      }
+      atomicWriteV8(BUNDLES_CACHE_FILE, { byFp: disk });
+    }
+  }
+  return filterBundles(entry, only);
 }
 
 // ============================================================================
@@ -205,27 +238,27 @@ function readBundlesCached(self, only, computeFull) {
 // ============================================================================
 const metaL1Map = new Map();
 let metaL1Loaded = false;
-let metaFp = '';
 let metaDirty = false;
 let metaFlushTimer = null;
+const metaProfiles = new Map();
 
-function currentMetaFp() {
-  const profileDir = path.join(DSH_HOME, 'profiles', 'desktop');
-  return [
-    `v=${CACHE_VERSION}`,
-    `pkg=${statStamp(path.join(profileDir, 'package.json'))}`,
-    `nm=${statStamp(path.join(profileDir, 'node_modules'))}`,
-  ].join('|');
-}
-
-function ensureMetaLoaded() {
-  if (metaL1Loaded) return;
-  metaL1Loaded = true;
-  metaFp = currentMetaFp();
-  const disk = readV8Safe(META_CACHE_FILE);
-  if (disk && disk.fp === metaFp && disk.entries instanceof Map) {
-    for (const [k, v] of disk.entries) metaL1Map.set(k, v);
+function metaFingerprint(parentURL) {
+  const now = performance.now();
+  const cached = metaProfiles.get(parentURL);
+  if (cached && now < cached.until) return cached.fp;
+  let dir = path.join(DSH_HOME, 'profiles', 'desktop');
+  if (parentURL && String(parentURL).startsWith('file:')) {
+    const parent = fileURLToPath(parentURL);
+    const relative = path.relative(path.join(DSH_HOME, 'profiles'), parent);
+    if (relative && !relative.startsWith('..') && !path.isAbsolute(relative)) {
+      dir = path.join(DSH_HOME, 'profiles', relative.split(path.sep)[0]);
+    } else {
+      dir = path.dirname(parent);
+    }
   }
+  const fp = computeProfileFingerprint(dir, null, parentURL);
+  metaProfiles.set(parentURL, { fp, until: now + HOT_MS });
+  return fp;
 }
 
 function scheduleMetaFlush() {
@@ -234,34 +267,42 @@ function scheduleMetaFlush() {
     metaFlushTimer = null;
     if (!metaDirty) return;
     metaDirty = false;
-    atomicWriteV8(META_CACHE_FILE, { fp: metaFp, entries: metaL1Map });
+    atomicWriteV8(META_CACHE_FILE, { entries: metaL1Map });
   }, 150);
-  if (metaFlushTimer.unref) metaFlushTimer.unref();
+  metaFlushTimer.unref?.();
 }
 
 function readPluginMetaCached(specifier, parentURL, computeFn) {
+  let key, fp;
   try {
-    ensureMetaLoaded();
-    const key = `${specifier}\0${parentURL}`;
-    if (metaL1Map.has(key)) return metaL1Map.get(key);
-    const val = computeFn(specifier, parentURL);
-    if (!val || val.error === undefined) {
-      metaL1Map.set(key, val);
-      metaDirty = true;
-      scheduleMetaFlush();
+    if (!metaL1Loaded) {
+      const entries = readV8Safe(META_CACHE_FILE)?.entries;
+      if (entries instanceof Map) {
+        for (const [k, v] of entries) metaL1Map.set(k, v);
+      }
+      metaL1Loaded = true;
     }
-    return val;
+    key = specifier + '\0' + parentURL;
+    fp = metaFingerprint(parentURL);
+    const hit = metaL1Map.get(key);
+    if (hit?.fp === fp) return hit.value;
   } catch {
     return computeFn(specifier, parentURL);
   }
+  const epoch = generation;
+  const value = computeFn(specifier, parentURL);
+  if (epoch === generation && value?.error === undefined) {
+    metaL1Map.set(key, { fp, value });
+    metaDirty = true;
+    scheduleMetaFlush();
+  }
+  return value;
 }
 
 // ============================================================================
 // 3. dsh-app-boot loadProfileDirectory & createRuntimeResolution V8 Binary Cache
 // ============================================================================
 let bootCacheMem = null;
-let profileDirL1 = null;
-const PROFILE_DIR_TTL_MS = 2000;
 
 function readBootCache() {
   if (bootCacheMem) return bootCacheMem;
@@ -274,56 +315,42 @@ function saveBootCache(next) {
   atomicWriteV8(BOOT_CACHE_FILE, next);
 }
 
-function computeBootFingerprint(dir, installAnchor, extra = '') {
-  const base = computeProfileFingerprint(dir, installAnchor, extra);
-  try {
-    const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
-    const deps = (pkg && pkg.dependencies) || {};
-    const linked = [];
-    for (const [k, v] of Object.entries(deps)) {
-      if (typeof v === 'string' && (v.startsWith('link:') || v.startsWith('file:'))) {
-        const targetDir = v.replace(/^(?:link|file):/, '');
-        linked.push(`${k}=${statStamp(path.join(targetDir, 'package.json'))}`);
-      }
-    }
-    return linked.length ? `${base}|lnk=${linked.join(',')}` : base;
-  } catch {
-    return base;
-  }
-}
-
 function loadProfileDirCached(binName, dir, installAnchor, options, computeFn) {
+  if (options?.userLayer === false) return computeFn();
+  let fp, cache;
+  const key = JSON.stringify([binName, dir, installAnchor]);
   try {
-    if (options && options.userLayer === false) return computeFn();
-    const key = `${binName}\0${dir}\0${installAnchor}`;
-    if (profileDirL1 && profileDirL1.key === key && (Date.now() - profileDirL1.verifiedAt) < PROFILE_DIR_TTL_MS) {
+    if (profileDirL1?.key === key && performance.now() < profileDirL1.until) {
       return structuredClone(profileDirL1.data);
     }
-    const fp = computeBootFingerprint(dir, installAnchor, `bin=${binName}`);
-    if (profileDirL1 && profileDirL1.key === key && profileDirL1.fp === fp) {
-      profileDirL1.verifiedAt = Date.now();
+    fp = computeProfileFingerprint(dir, installAnchor, binName);
+    cache = readBootCache();
+    if (cache.profileDir?.fp === fp) {
+      profileDirL1 = { key, data: cache.profileDir.data, until: performance.now() + HOT_MS };
       return structuredClone(profileDirL1.data);
     }
-    const cache = readBootCache();
-    if (cache.profileDir && cache.profileDir.fp === fp && cache.profileDir.data) {
-      profileDirL1 = { key, fp, data: cache.profileDir.data, verifiedAt: Date.now() };
-      return structuredClone(cache.profileDir.data);
-    }
-    const res = computeFn();
-    profileDirL1 = { key, fp, data: res, verifiedAt: Date.now() };
-    cache.profileDir = { fp, data: res };
-    saveBootCache(cache);
-    return res;
   } catch {
     return computeFn();
   }
+  const epoch = generation;
+  const res = computeFn();
+  try {
+    if (epoch === generation) {
+      const data = structuredClone(res);
+      profileDirL1 = { key, data, until: performance.now() + HOT_MS };
+      saveBootCache({ ...cache, profileDir: { fp, data } });
+    }
+  } catch {}
+  return res;
 }
 
 async function createRuntimeResolutionCached(options, ProfileRuntimeResolution, resolveDshHomeFn, computeFn) {
+  if (!options?.profile?.dir) return computeFn();
+  let fp;
   try {
-    const { installAnchor, profile, home = resolveDshHomeFn() } = options || {};
-    if (!profile || !profile.dir) return await computeFn();
-    const fp = computeBootFingerprint(profile.dir, installAnchor, `home=${home}`);
+    const { installAnchor, profile, home = resolveDshHomeFn() } = options;
+    fp = computeProfileFingerprint(profile.dir, installAnchor,
+      [canonical(home), profile.name, profile.version, profile.skippedBundles]);
     const cache = readBootCache();
     if (cache.resolution && cache.resolution.fp === fp && cache.resolution.table) {
       const t = cache.resolution.table;
@@ -342,7 +369,14 @@ async function createRuntimeResolutionCached(options, ProfileRuntimeResolution, 
         Object.freeze(warnings)
       );
     }
-    const res = await computeFn();
+  } catch {
+    return computeFn();
+  }
+  const epoch = generation;
+  const res = await computeFn();
+  if (epoch !== generation) return res;
+  try {
+    const cache = readBootCache();
     cache.resolution = {
       fp,
       table: {
@@ -357,49 +391,49 @@ async function createRuntimeResolutionCached(options, ProfileRuntimeResolution, 
     };
     saveBootCache(cache);
     bootCacheMem = null;
-    return res;
-  } catch {
-    return await computeFn();
-  }
+  } catch {}
+  return res;
 }
 
 // ============================================================================
 // 4. dsh-client-modules: Lazy Bundle + Disk-Cached Combo Script + TTL RAM Release
 // ============================================================================
 function buildComboScriptCached(resources, sourceMapUrl, computeFn) {
+  let cacheFile;
   try {
     const h = crypto.createHash('sha1');
+    h.update(JSON.stringify(HOST));
     h.update(`v=${CACHE_VERSION}\0${sourceMapUrl || ''}\0`);
     for (const r of resources) {
       h.update(`${r.id}@${r.rev},`);
     }
     const key = h.digest('hex').slice(0, 16);
-    const cacheFile = path.join(CACHE_DIR, `combo-${key}.js`);
+    cacheFile = path.join(CACHE_DIR, `combo-${key}.js`);
     try {
       return fs.readFileSync(cacheFile);
     } catch {}
-    const buf = computeFn(resources, sourceMapUrl);
-    try {
-      ensureCacheDir();
-      const tmp = `${cacheFile}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, buf);
-      fs.renameSync(tmp, cacheFile);
-      const files = fs.readdirSync(CACHE_DIR)
-        .filter((f) => f.startsWith('combo-') && f.endsWith('.js'))
-        .map((f) => {
-          const full = path.join(CACHE_DIR, f);
-          try { return { full, mt: fs.statSync(full).mtimeMs }; } catch { return null; }
-        })
-        .filter(Boolean)
-        .sort((a, b) => b.mt - a.mt);
-      for (const old of files.slice(24)) {
-        try { fs.unlinkSync(old.full); } catch {}
-      }
-    } catch {}
-    return buf;
   } catch {
     return computeFn(resources, sourceMapUrl);
   }
+  const buf = computeFn(resources, sourceMapUrl);
+  try {
+    ensureCacheDir();
+    const tmp = `${cacheFile}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, buf);
+    fs.renameSync(tmp, cacheFile);
+    const files = fs.readdirSync(CACHE_DIR)
+      .filter((f) => f.startsWith('combo-') && f.endsWith('.js'))
+      .map((f) => {
+        const full = path.join(CACHE_DIR, f);
+        try { return { full, mt: fs.statSync(full).mtimeMs }; } catch { return null; }
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.mt - a.mt);
+    for (const old of files.slice(24)) {
+      try { fs.unlinkSync(old.full); } catch {}
+    }
+  } catch {}
+  return buf;
 }
 
 function lazyBodyTTL(produce, ttlMs = 15000) {
@@ -427,6 +461,7 @@ function lazyBodyTTL(produce, ttlMs = 15000) {
 module.exports = {
   CACHE_DIR,
   invalidateBundles,
+  i: invalidateBundles, // ASAR change() byte budget
   readBundlesCached,
   readPluginMetaCached,
   loadProfileDirCached,

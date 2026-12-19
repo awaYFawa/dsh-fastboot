@@ -5,7 +5,8 @@
   "type": "module",
   "main": "index.js",
   "scripts": {
-    "test": "node scripts/self-check.mjs && node scripts/test-p0.mjs",
+    "test": "node scripts/self-check.mjs && node scripts/test-p0.mjs && node scripts/test-p1.mjs",
+    "test:p1": "node scripts/test-p1.mjs",
     "test:p0": "node scripts/test-p0.mjs",
     "bench:p0": "node scripts/bench-p0.mjs"
   },
