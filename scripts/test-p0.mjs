@@ -244,6 +244,48 @@ for (const action of ['apply', 'revert']) {
   });
 }
 
+test('F4 edit during publication preserves user bytes and undoes earlier changes', f => {
+  const original = files(f);
+  const edited = 'KEEP=user-edited-during-apply\r\n';
+  intercept('renameSync', (rename, src, dest) => {
+    rename(src, dest);
+    if (dest === f.asar) put(f.env, edited);
+  }, () => assert.throws(() => applyAll(), /changed during preflight/));
+  assert.equal(fs.readFileSync(f.env, 'utf8'), edited);
+  original[path.relative(f.dir, f.env)] = sha256File(f.env);
+  assert.deepEqual(files(f), original);
+});
+
+test('F4 damaged recovery journal refuses writes', f => {
+  put(f.asar + '.fastboot-journal', '{"body":{},"checksum":"bad"}');
+  rejectBoth(f);
+});
+
+test('F4 post-commit cleanup retries without undoing committed files', f => {
+  let failed = false;
+  intercept('unlinkSync', (unlink, file) => {
+    if (file.endsWith('.old') && !failed) {
+      failed = true;
+      throw new Error('Injected cleanup failure');
+    }
+    return unlink(file);
+  }, () => assert.match(applyAll().warnings.join(), /Cleanup pending/));
+  const patched = sha256File(f.asar);
+  assert.ok(fs.existsSync(f.asar + '.fastboot-journal.done'));
+  applyAll();
+  assert.equal(sha256File(f.asar), patched);
+  assert.ok(!fs.existsSync(f.asar + '.fastboot-journal.done'));
+  revertAll();
+});
+
+test('F4 no hard links, fallback verified copies', f => {
+  intercept('linkSync', () => { throw Object.assign(new Error(), { code: 'ENOTSUP' }); }, () => {
+    applyAll();
+    revertAll();
+  });
+  assert.ok(fs.readFileSync(f.asar).equals(f.original));
+});
+
 // Enumerate the actual fs calls up to and including the durable commit point.
 // Each iteration gets a fresh installation. No production fault switches.
 function inject(action, nth) {
