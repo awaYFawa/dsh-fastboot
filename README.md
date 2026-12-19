@@ -2,25 +2,32 @@
 
 **中文** | [English](README.en.md)
 
-面向 DeepSeek Harness Desktop 的冷启动与插件读取性能优化插件：通过**原位等长 ASAR 补丁**、**L1 内存 + L2 V8 二进制磁盘缓存**与**按需延迟加载**，在零后台常驻进程的前提下显著缩短冷启动时间、降低常驻内存占用，并支持一键无损还原。
+面向 DeepSeek Harness Desktop 的冷启动与插件读取性能优化插件：通过**等长 ASAR 补丁**、**L1 内存 + L2 V8 二进制磁盘缓存**与**按需延迟加载**，在零后台常驻进程的前提下显著缩短冷启动时间、降低常驻内存占用，并支持一键无损还原。
 
-> **安全原则**：插件安装并加载后默认**完全只读**，绝不会在启动时静默修改 `app.asar` 或任何本地插件文件。所有写入操作仅在你主动点击面板按钮或手动运行 CLI 时执行，并在首次修改前创建带 SHA-256 校验的 `app.asar.bak-orig` 完整备份。
+> **安全原则**：插件安装并加载后默认**完全只读**，绝不会在启动时静默修改 `app.asar` 或任何本地插件文件。补丁操作由面板或 CLI 显式触发，已启用的运行时会自动写入缓存，并在首次修改前创建带 SHA-256 校验的 `app.asar.bak-orig.<代次>` 完整备份。
 
 ## 核心能力
 
-1. **原位等长 ASAR 补丁（Layer A · 13 项）**：
+1. **等长 ASAR 补丁（Layer A · 13 项）**：
    - 不改动 ASAR 文件头与偏移表，每条替换均以空格精确补齐至原字节长度。
    - **非阻塞 MCP 启动 & Schema 懒编译**：避免启动期同步等待 MCP 连接与 Ajv 阻塞事件循环。
    - **主窗口即时呈现 & 并行引导**：窗口导航与后端初始化并行执行。
    - **L1/L2 V8 二进制磁盘缓存**：加速 `PluginManager.readBundles`、`readPluginMeta`、`loadProfileDirectory`、`createRuntimeResolution` 与客户端 `combo` 合并脚本，并基于文件 `mtime/size` 与插件变更自动失效。
    - **修复 ASAR `mtime` 漂移**：使用 `original-fs` 读取外层 ASAR 稳定时间戳，恢复跨冷启动的 Chromium HTTP / V8 字节码缓存命中，并按需释放临时内存。
 2. **可选本地插件与环境加速（Layer B · 4 项）**：
-   - 仅当本机已安装对应第三方插件（`billion-context`、`dsh-cost-meter`、`dsh-douyin-browser-local`、`dsh-better-input`）时生效，未安装则自动标记为「不适用」并跳过；修改前自动生成 `.bak-fastboot` 备份。
+   - 仅当本机已安装对应第三方插件（`billion-context`、`dsh-cost-meter`、`dsh-douyin-browser-local`、`dsh-better-input`）时生效，未安装则自动标记为「不适用」并跳过；第三方文件修改前创建 `.bak-fastboot` 备份。环境文件只记录追加前的长度、存在状态及变更前后摘要。
 3. **内置控制面板 + 独立 CLI**：
    - 集成于 DSH「用户设置 → 极速启动」（`settings.section` + `settings.section.icon`），提供状态总览、补丁明细、缓存文件体积、一键应用 / 无损还原 / 清理缓存；支持深浅双主题与中英双语。
    - 同时提供独立命令行 `node cli.mjs [status|apply|revert|clear-cache]`（Windows 下若运行中的 Harness 锁定了 `app.asar`，可在退出 Harness 后通过 CLI 执行）。
 4. **零外部依赖、零构建、零遥测**：
    - 纯 Node.js 内置模块 + 宿主 `react`，代码完全明文可读，不联网、不读取任何凭据。
+
+## 备份、冲突与恢复
+
+- 应用和还原默认处理全部适用的 B 层项目。面板可逐项取消勾选。CLI 可使用 `node cli.mjs apply --only-b=env-billion-context-node`，多个 ID 用逗号隔开，ID 来自 `status` 的 `pluginPatches`。还原支持同一参数，`--only-b=none` 跳过 B 层。
+- 备份代次由安装路径、宿主构建指纹和原始 SHA-256 确定。状态页显示清单记录的摘要。写入前重新校验文件，旧版清单、缺失原件、升级或摘要冲突都会阻止写入。请保留现有备份和清单，并核实宿主版本。不要手动用旧包覆盖新安装。
+- B 层仅还原本插件修改且字节未变的项目。已有同名变量和后续编辑会保留。查看面板提示或 CLI 的 `warnings` 了解跳过的项目。
+- 应用和还原需要额外空间暂存完整归档。中断后，在同一安装和数据目录再次执行应用或还原会先尝试回滚并报告 `FASTBOOT_RECOVERED`。检查 `status` 后再重试。若恢复文件冲突，请保留日志与副本，核对差异后再操作。
 
 ## 实测效果
 
@@ -66,7 +73,7 @@ dsh plugin add .
 # 查看状态
 node cli.mjs status
 
-# 应用优化（自动备份 app.asar.bak-orig 并校验 SHA-256）
+# 应用优化（自动备份 app.asar.bak-orig.<代次> 并校验 SHA-256）
 node cli.mjs apply
 
 # 清理磁盘缓存
