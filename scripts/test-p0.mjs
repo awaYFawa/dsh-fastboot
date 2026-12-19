@@ -220,28 +220,38 @@ test('F4 Host holds lock against concurrent CLI with separate home', f => {
 });
 
 for (const action of ['apply', 'revert']) {
-  test('F4 ' + action + ' interrupted after publication, restart and recover', f => {
-    if (action === 'revert') applyAll();
-    const before = files(f);
-    const run = child('--input-type=module', '-e', `
-      import fs from 'node:fs';
-      const rename = fs.renameSync;
-      fs.renameSync = (from, to) => {
-        rename(from, to);
-        if (to.endsWith('backup-manifest.json')) process.exit(77);
-      };
-      process.argv[2] = '${action}';
-      await import('${new URL('../cli.mjs', import.meta.url).href}');
-    `);
-    assert.equal(run.status, 77, run.stderr);
-    const pending = files(f);
-    assert.ok(inspectStatus().warnings.length);
-    assert.deepEqual(files(f), pending);
-    const retry = child(cli, action);
-    assert.match(retry.stderr, /rolled back/);
-    assert.deepEqual(files(f), before);
-    assert.equal(child(cli, action).status, 0);
-  });
+  const publications = action === 'apply' ? 7 : 6;
+  for (let stop = 1; stop <= publications; stop++) {
+    test('F4 ' + action + ' crash after publication #' + stop + ', restart and recover', f => {
+      if (action === 'revert') applyAll();
+      const before = files(f);
+      const run = child('--input-type=module', '-e', `
+        import fs from 'node:fs';
+        let n = 0;
+        const published = () => { if (++n === ${stop}) process.exit(77); };
+        const rename = fs.renameSync;
+        const unlink = fs.unlinkSync;
+        fs.renameSync = (from, to) => {
+          rename(from, to);
+          if (from.endsWith('.new')) published();
+        };
+        fs.unlinkSync = file => {
+          unlink(file);
+          if (file.endsWith('rt.cjs') || file.endsWith('.bak-fastboot')) published();
+        };
+        process.argv[2] = '${action}';
+        await import('${new URL('../cli.mjs', import.meta.url).href}');
+      `);
+      assert.equal(run.status, 77, run.stderr);
+      const pending = files(f);
+      assert.ok(inspectStatus().warnings.length);
+      assert.deepEqual(files(f), pending);
+      const retry = child(cli, action);
+      assert.match(retry.stderr, /rolled back/);
+      assert.deepEqual(files(f), before);
+      assert.equal(child(cli, action).status, 0);
+    });
+  }
 }
 
 test('F4 edit during publication preserves user bytes and undoes earlier changes', f => {
