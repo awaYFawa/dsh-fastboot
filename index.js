@@ -35,9 +35,15 @@ function sendJson(res, status, payload) {
   }
 }
 
+function selectedPlugins(req) {
+  const selection = req.headers?.['x-fastboot-layer-b'];
+  if (selection === undefined) return undefined;
+  return selection === 'none' ? [] : selection.split(',');
+}
+
 function errorResponse(res, error) {
   const code = (error && error.code) || 'INTERNAL_ERROR';
-  const status = code === 'ASAR_LOCKED' ? 409 : code === 'ASAR_NOT_FOUND' || code === 'BACKUP_NOT_FOUND' ? 404 : 500;
+  const status = ['ASAR_LOCKED', 'FASTBOOT_BUSY', 'FASTBOOT_RECOVERED'].includes(code) ? 409 : code === 'ASAR_NOT_FOUND' || code === 'BACKUP_NOT_FOUND' ? 404 : 500;
   sendJson(res, status, {
     ok: false,
     code,
@@ -148,7 +154,7 @@ export function apply(ctx) {
               return;
             }
             try {
-              sendJson(res, 200, applyAll());
+              sendJson(res, 200, applyAll(selectedPlugins(req)));
             } catch (error) {
               errorResponse(res, error);
             }
@@ -165,7 +171,7 @@ export function apply(ctx) {
               return;
             }
             try {
-              sendJson(res, 200, revertAll());
+              sendJson(res, 200, revertAll(selectedPlugins(req)));
             } catch (error) {
               errorResponse(res, error);
             }

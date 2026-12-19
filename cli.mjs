@@ -14,12 +14,17 @@ import { inspectStatus, applyAll, revertAll, clearCache } from './lib/engine.mjs
 const cmd = process.argv[2] || 'status';
 
 try {
+  const arg = process.argv[3];
+  if (arg !== undefined && (!arg.startsWith('--only-b=') || process.argv.length > 4)) {
+    throw new Error('Expected --only-b=id1,id2 or --only-b=none');
+  }
+  const only = arg === undefined ? undefined : arg === '--only-b=none' ? [] : arg.slice(9).split(',');
   if (cmd === 'status') {
     console.log(JSON.stringify(inspectStatus(), null, 2));
   } else if (cmd === 'apply') {
-    console.log(JSON.stringify(applyAll(), null, 2));
+    console.log(JSON.stringify(applyAll(only), null, 2));
   } else if (cmd === 'revert') {
-    console.log(JSON.stringify(revertAll(), null, 2));
+    console.log(JSON.stringify(revertAll(only), null, 2));
   } else if (cmd === 'clear-cache') {
     console.log(JSON.stringify(clearCache(), null, 2));
   } else {

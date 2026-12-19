@@ -30,7 +30,7 @@ window.__ModuleLoader__.load({
       zh: {
         launcher: "极速启动",
         title: "Fastboot 极速启动",
-        subtitle: "冷启动与插件读取优化 · 原位等长补丁 · L1/L2 磁盘缓存",
+        subtitle: "冷启动与插件读取优化 · 等长补丁 · L1/L2 磁盘缓存",
         close: "关闭",
         refresh: "刷新",
         apply: "应用优化",
@@ -47,7 +47,7 @@ window.__ModuleLoader__.load({
         statPatches: "生效补丁",
         statCache: "磁盘缓存",
         statBackup: "原始备份",
-        backupOk: "SHA-256 已校验",
+        backupOk: "已找到备份",
         backupNone: "尚未创建",
         runtimeActive: "宿主运行时已激活",
         runtimeInactive: "宿主运行时未激活",
@@ -56,7 +56,7 @@ window.__ModuleLoader__.load({
         asarPath: "ASAR 路径",
         backupSha: "备份 SHA-256",
         notFound: "未检测到",
-        layerATitle: "核心 ASAR 原位补丁（Layer A）",
+        layerATitle: "核心 ASAR 等长补丁（Layer A）",
         layerBTitle: "本地插件与环境加速（Layer B · 可选）",
         cacheFilesTitle: "缓存文件明细",
         cacheEmpty: "当前无磁盘缓存文件（下次冷启动后自动生成）。",
@@ -74,7 +74,7 @@ window.__ModuleLoader__.load({
       en: {
         launcher: "Fastboot",
         title: "Fastboot Optimizer",
-        subtitle: "Cold-start & plugin-read cache · In-place ASAR patches · Lossless revert",
+        subtitle: "Cold-start & plugin-read cache · ASAR patches · Lossless revert",
         close: "Close",
         refresh: "Refresh",
         apply: "Apply Optimizations",
@@ -91,7 +91,7 @@ window.__ModuleLoader__.load({
         statPatches: "Active Patches",
         statCache: "Disk Cache",
         statBackup: "Original Backup",
-        backupOk: "SHA-256 Verified",
+        backupOk: "Backup found",
         backupNone: "Not Created",
         runtimeActive: "Host runtime active",
         runtimeInactive: "Host runtime inactive",
@@ -100,7 +100,7 @@ window.__ModuleLoader__.load({
         asarPath: "ASAR Path",
         backupSha: "Backup SHA-256",
         notFound: "Not found",
-        layerATitle: "Core ASAR In-Place Patches (Layer A)",
+        layerATitle: "Core ASAR Patches (Layer A)",
         layerBTitle: "Local Plugin & Env Patches (Layer B · Optional)",
         cacheFilesTitle: "Cache Files",
         cacheEmpty: "No disk cache files yet (populated on next cold start).",
@@ -267,6 +267,12 @@ window.__ModuleLoader__.load({
       var data = dataState[0];
       var setData = dataState[1];
 
+      var selection = useState({});
+      var excluded = selection[0];
+      var setExcluded = selection[1];
+      var only = data && data.pluginPatches && data.pluginPatches.some(function (p) { return excluded[p.id]; })
+        ? data.pluginPatches.filter(function (p) { return !excluded[p.id]; }).map(function (p) { return p.id; }).join(",") || "none"
+        : null;
       var busyState = useState(null);
       var busy = busyState[0];
       var setBusy = busyState[1];
@@ -328,7 +334,8 @@ window.__ModuleLoader__.load({
         lastActionRef.current = { endpoint: endpoint, opName: opName };
         beginOp(opName);
         setNotice(null);
-        fetch(endpoint, { method: "POST", credentials: "same-origin" })
+        var headers = only && opName !== "clear" ? { "x-fastboot-layer-b": only } : {};
+        fetch(endpoint, { method: "POST", credentials: "same-origin", headers: headers })
           .then(function (r) {
             return r.json().then(function (j) { return { status: r.status, body: j }; });
           })
@@ -354,7 +361,7 @@ window.__ModuleLoader__.load({
             endOp();
             setErrorInfo({ message: String((err && err.message) || err), code: "NETWORK", opName: opName });
           });
-      }, [beginOp, endOp, fetchStatus, t.cacheCleared, t.restartBanner]);
+      }, [only, beginOp, endOp, fetchStatus, t.cacheCleared, t.restartBanner]);
 
       var copyCli = useCallback(function (cmd) {
         try {
@@ -369,7 +376,7 @@ window.__ModuleLoader__.load({
       var badgeText = summary ? summary.patched + "/" + summary.applicable : "";
       var hasLegacy = Boolean(summary && summary.legacyPatched > 0);
       var cliBase = (data && data.cliCommand) || "node cli.mjs";
-      var lockedCmd = cliBase + " " + (errorInfo && errorInfo.opName === "revert" ? "revert" : "apply");
+      var lockedCmd = cliBase + " " + (errorInfo && errorInfo.opName === "revert" ? "revert" : "apply") + (only ? " --only-b=" + only : "");
 
       return h(
         "div",
@@ -468,6 +475,9 @@ window.__ModuleLoader__.load({
                 h("div", { className: "fb-hint" }, t.readonlyHint)
               ),
               notice ? h("div", { className: "fb-banner fb-banner-ok" }, notice) : null,
+              data && data.warnings && data.warnings.length
+                ? h("div", { className: "fb-banner fb-banner-err" }, data.warnings.join(" · "))
+                : null,
               errorInfo
                 ? h(
                     "div",
@@ -560,6 +570,16 @@ window.__ModuleLoader__.load({
                     return h(
                       "div",
                       { className: "fb-row", key: p.id },
+                      h("input", {
+                        type: "checkbox",
+                        "aria-label": p.id,
+                        checked: !excluded[p.id],
+                        disabled: Boolean(busy) || p.state === "not-applicable",
+                        onChange: function (event) {
+                          var skip = !event.target.checked;
+                          setExcluded(function (prev) { return Object.assign({}, prev, { [p.id]: skip }); });
+                        },
+                      }),
                       h(
                         "div",
                         null,
