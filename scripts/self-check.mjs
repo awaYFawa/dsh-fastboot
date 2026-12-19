@@ -9,9 +9,13 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
+import { fixture } from './fixture.mjs';
 import { ASAR_PATCHES, FB_RT } from '../lib/patches.mjs';
 import { padSameBytes } from '../lib/engine.mjs';
 import { resolvePaths } from '../lib/paths.mjs';
+
+const isolated = fixture();
+process.once('exit', isolated.cleanup);
 
 const require = createRequire(import.meta.url);
 const rt = require('../runtime/fastboot-runtime.cjs');
