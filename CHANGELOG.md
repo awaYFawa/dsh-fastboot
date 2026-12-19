@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.3
+
+- **F1 备份代次与写前校验**：按安装路径、宿主构建指纹与原/补丁双摘要管理备份代次，严格执行先校验后写入；清单异常、错版备份或摘要不匹配时只诊断报错，禁止旧备份覆盖新版宿主。
+- **F2 缺失原件保护**：已打补丁状态丢失原件备份时拒绝把已补丁归档当成原件，保持目标文件与运行时原样不动。
+- **F3 环境变量与第三方文件归属保护**：精确追踪本插件写入的 `.env` 与 B 层第三方文件变更，仅逆转归属本插件且未被用户或升级改动的项，保留用户自定义环境变量与原始换行。
+- **F4 跨进程互斥与事务化写入**：新增跨 CLI / Host 同目录锁、暂存预检与持久化 journal 事务回滚机制，任意写入点失败自动恢复至一致状态。
+- 新增 `scripts/test-p0.mjs`（129 项 P0 故障注入与回归测试）与 `scripts/bench-p0.mjs` 隔离基准测试。
+
 ## 1.0.2
 
 - 为全部 4 条 Host HTTP 路由（`/fastboot/status`、`/fastboot/apply`、`/fastboot/revert`、`/fastboot/clear-cache`）补齐 DSH 宿主路由准入门禁：声明 `auth: 'required'`，在 DSH 0.3+ 上校验已准入 `owner` Peer，在 DSH 0.2.x 上回退调用 `connection.requestRejection(req)` / `connection.admit(req)`，缺少准入钩子时默认拒绝（403）；前端请求补齐 `credentials: 'same-origin'`，并声明 `engines.dsh: ">=0.2.3"`。
