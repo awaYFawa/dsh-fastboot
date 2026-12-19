@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { fixture, put } from './fixture.mjs';
 import { applyAll, inspectStatus, revertAll, sha256File } from '../lib/engine.mjs';
-import { ASAR_PATCHES } from '../lib/patches.mjs';
+import { ASAR_PATCHES, buildPluginPatches } from '../lib/patches.mjs';
 import { encodeManifest, padSameBytes } from '../lib/archive.mjs';
 import { resolvePaths } from '../lib/paths.mjs';
 
@@ -171,4 +171,49 @@ isolated('F5 verified previous hook upgrades and reverts byte-for-byte', (f, pat
     revertAll();
     assert.deepEqual(fs.readFileSync(f.asar), f.original);
   }
+});
+
+isolated('F6 reject unknown code, extra exports and forged markers without ownership', f => {
+  const patch = buildPluginPatches(f.profile).find(p => p.file === f.plugin);
+  const original = fs.readFileSync(f.plugin, 'utf8');
+  for (const src of [
+    original + 'export const other = 1;',
+    'export default 42;\n' + original,
+    original + 'export { chromium as browser };',
+    original + 'register();',
+    "/* require('playwright-core') */",
+    patch.marker + original,
+    patch.transform(original) + 'export const other = true;',
+  ]) {
+    put(f.plugin, src);
+    assert.equal(patch.transform(src), null);
+    const result = applyAll([patch.id]);
+    const item = result.status.pluginPatches.find(p => p.id === patch.id);
+    assert.equal(item.state, 'incompatible');
+    assert.match(item.reason, /chromium only/);
+    assert.match(result.warnings.join(), /unsupported Playwright.*skipped/);
+    assert.ok(!result.applied.some(p => p.id === patch.id));
+    assert.ok(!fs.existsSync(f.plugin + '.bak-fastboot'));
+    assert.equal(fs.readFileSync(f.plugin, 'utf8'), src);
+    revertAll();
+    assert.equal(fs.readFileSync(f.plugin, 'utf8'), src);
+  }
+});
+
+isolated('F6 known ESM revision retains chromium API and loads on first use', async f => {
+  const src = "import { createRequire } from 'node:module';\r\nconst require = createRequire(import.meta.url);\r\n" +
+    fs.readFileSync(f.plugin, 'utf8');
+  put(f.plugin, src);
+  const loaded = path.join(f.dir, 'loaded');
+  put(path.join(path.dirname(f.plugin), 'node_modules/playwright-core/index.js'),
+    "require('node:fs').writeFileSync(" + JSON.stringify(loaded) + ", 'yes');" +
+    "exports.chromium = { value: 7, launch() { return this.value; } };");
+  applyAll();
+  const mod = await import(pathToFileURL(f.plugin));
+  assert.deepEqual(Object.keys(mod), ['chromium']);
+  assert.ok(!fs.existsSync(loaded));
+  assert.equal(mod.chromium.launch(), 7);
+  assert.ok(fs.existsSync(loaded));
+  revertAll();
+  assert.equal(fs.readFileSync(f.plugin, 'utf8'), src);
 });
