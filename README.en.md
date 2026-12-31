@@ -22,6 +22,20 @@ A cold-start and plugin-read performance optimizer for DeepSeek Harness Desktop.
 4. **Zero Runtime Dependencies, Zero Build Step, Zero Telemetry**:
    - Uses only Node.js built-ins and host `react`. Plain readable source code, no network requests, no credential access.
 
+## Windows: unpacked DSH 0.4 startup acceleration
+
+Quit DSH completely from its Application menu before launching it from the plugin directory:
+
+```powershell
+node .\cli.mjs launch "C:\Path\To\DeepSeek Harness.exe"
+```
+
+This opt-in launcher enables the [Node/V8 compile cache](https://nodejs.org/download/release/v24.16.0/docs/api/module.html#module-compile-cache) at process startup. It does not change the default shortcut, host files, or old backup manifest. The first launch can take longer to build the cache. Quit normally and use the same command for subsequent launches. Settings reports whether the current Host has a Node compile cache. Starting a second desktop instance will not change the first one's environment.
+
+The cache is separate from the legacy Clear Cache button and defaults to `DSH_HOME/storages/.fastboot-node-cache`. To opt out, launch DSH normally. If removing this cache manually, quit DSH and remove only that dedicated directory. Existing `NODE_COMPILE_CACHE` or `NODE_DISABLE_COMPILE_CACHE=1` settings are respected. ASAR patching and revert remain unavailable for unpacked installs.
+
+To reproduce Host timings: `node scripts/bench-unpacked.mjs "<absolute path to desktop executable>" 9 .`. Alternating fresh Desktop Host processes use an isolated profile. Timings end at authenticated Host readiness and exclude renderer startup, real credentials, third-party plugins, and first-time cache creation.
+
 ## Backups, conflicts and recovery
 
 - Apply and revert include all applicable Layer B items by default. Uncheck items in the panel or use `node cli.mjs apply --only-b=env-billion-context-node`. Both commands accept comma-separated IDs from `status` → `pluginPatches`, or `--only-b=none` to skip Layer B.
@@ -30,6 +44,8 @@ A cold-start and plugin-read performance optimizer for DeepSeek Harness Desktop.
 - Allow disk space for full staged archives. After an interruption, run apply or revert with the same installation and data directory. Successful rollback reports `FASTBOOT_RECOVERED`. Review `status`, then retry. If recovery finds conflicts, keep the journal and copies for inspection.
 
 ## Measured Benchmarks
+
+The numbers below describe the older ASAR mode, not unpacked 0.4.
 
 Measured on Windows 11 with 26 enabled plugins (66 total bundles), full cold-start kills (median across 3–5 trials):
 

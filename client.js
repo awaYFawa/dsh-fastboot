@@ -47,7 +47,9 @@ window.__ModuleLoader__.load({
         cacheCleared: "已清理磁盘缓存",
         cacheRemoved: "已删除",
         statPatches: "生效补丁",
+        statLegacyPatches: "检测到的旧补丁",
         statCache: "磁盘缓存",
+        statLegacyCache: "旧版磁盘缓存",
         statBackup: "原始备份",
         backupOk: "备份存在",
         backupNone: "未找到备份",
@@ -59,7 +61,10 @@ window.__ModuleLoader__.load({
         dshHome: "DSH 目录",
         asarPath: "ASAR 路径",
         unpackedPath: "解包目录",
-        unpackedHint: "当前 DSH 使用解包安装，ASAR 加速与还原不适用。仍可查看和清理缓存。",
+        unpackedHint: "当前 DSH 使用解包安装，ASAR 加速与还原不适用。仍可查看和清理旧版缓存。",
+        nodeCacheActive: "Node 编译缓存已启用",
+        nodeCacheExternal: "Node 编译缓存已启用（外部目录）",
+        nodeCacheInactive: "Node 编译缓存未启用；退出 DSH 后可用 Fastboot launch 命令启动。",
         backupSha: "清单摘要 SHA-256",
         notFound: "未检测到",
         layerATitle: "核心 ASAR 等长补丁（Layer A）",
@@ -97,7 +102,9 @@ window.__ModuleLoader__.load({
         cacheCleared: "Disk cache cleared",
         cacheRemoved: "Removed",
         statPatches: "Active Patches",
+        statLegacyPatches: "Detected legacy patches",
         statCache: "Disk Cache",
+        statLegacyCache: "Legacy disk cache",
         statBackup: "Original Backup",
         backupOk: "Backup found",
         backupNone: "Backup not found",
@@ -109,7 +116,10 @@ window.__ModuleLoader__.load({
         dshHome: "DSH Home",
         asarPath: "ASAR Path",
         unpackedPath: "Unpacked app directory",
-        unpackedHint: "This DSH installation is unpacked. ASAR acceleration and revert do not apply. Cache status and cleanup are available.",
+        unpackedHint: "This DSH installation is unpacked. ASAR acceleration and revert do not apply. Legacy cache status and cleanup are available.",
+        nodeCacheActive: "Node compile cache active",
+        nodeCacheExternal: "Node compile cache active (external directory)",
+        nodeCacheInactive: "Node compile cache inactive. Quit DSH and use the Fastboot launch command to enable it.",
         backupSha: "Manifest SHA-256 record",
         notFound: "Not found",
         layerATitle: "Core ASAR Patches (Layer A)",
@@ -436,14 +446,18 @@ window.__ModuleLoader__.load({
                 h(
                   "div",
                   { className: "fb-card" },
-                  h("div", { className: "fb-card-lbl" }, t.statPatches),
+                  h("div", { className: "fb-card-lbl" }, data.unpackedAppPath ? t.statLegacyPatches : t.statPatches),
                   h("div", { className: "fb-card-val fb-num" }, summary.patched + " / " + summary.applicable),
-                  h("div", { className: "fb-card-sub" }, data.runtimeActiveInHost ? t.runtimeActive : t.runtimeInactive)
+                  h("div", { className: "fb-card-sub" }, data.unpackedAppPath
+                    ? (data.nodeCompileCache && data.nodeCompileCache.active
+                      ? (data.nodeCompileCache.managed ? t.nodeCacheActive : t.nodeCacheExternal)
+                      : (data.nodeCompileCache && data.nodeCompileCache.launcherSupported ? t.nodeCacheInactive : t.runtimeInactive))
+                    : data.runtimeActiveInHost ? t.runtimeActive : t.runtimeInactive)
                 ),
                 h(
                   "div",
                   { className: "fb-card" },
-                  h("div", { className: "fb-card-lbl" }, t.statCache),
+                  h("div", { className: "fb-card-lbl" }, data.unpackedAppPath ? t.statLegacyCache : t.statCache),
                   h("div", { className: "fb-card-val fb-num" }, formatBytes(data.cache && data.cache.totalBytes)),
                   h("div", { className: "fb-card-sub fb-num" }, (data.cache ? data.cache.fileCount : 0) + " " + t.filesUnit)
                 ),

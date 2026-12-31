@@ -12,6 +12,7 @@ import { applyAll, clearCache, inspectStatus, revertAll, sha256File } from '../l
 import { ASAR_PATCHES, buildPluginPatches } from '../lib/patches.mjs';
 import { encodeManifest, padSameBytes, scan } from '../lib/archive.mjs';
 import { resolvePaths } from '../lib/paths.mjs';
+import { compileCacheEnvironment, compileCacheRoot, validateUnpackedDesktop } from '../lib/launch.mjs';
 import { apply as registerRoutes } from '../index.js';
 
 const require = createRequire(import.meta.url);
@@ -458,6 +459,71 @@ function settings(fetch, lang = 'zh') {
   };
 }
 
+isolated('Unpacked launcher validates the desktop layout, and cache environment is opt-in and scoped', (f, p) => {
+  const exe = path.join(f.dir, 'DeepSeek Harness.exe');
+  const app = path.join(f.dir, 'resources', 'app');
+  put(exe, '');
+  assert.throws(() => validateUnpackedDesktop('relative.exe'), /full path/);
+  assert.throws(() => validateUnpackedDesktop(exe), /unpacked DSH 0.4/);
+  put(path.join(app, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-desktop', version: '0.4.0-rc.1' }));
+  put(path.join(app, 'dsh', 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'index.js'), '');
+  const descriptor = path.join(app, 'dsh', 'desktop-runtime.json');
+  put(descriptor, JSON.stringify({ release: { version: '0.4.0-rc.1', nodeVersion: '20.0.0' } }));
+  assert.throws(() => validateUnpackedDesktop(exe), /Node 24 or newer/);
+  put(descriptor, JSON.stringify({ release: { version: '0.4.0-rc.1', nodeVersion: '24.22.3' } }));
+  assert.equal(validateUnpackedDesktop(exe), fs.realpathSync.native(exe));
+  assert.deepEqual(fs.readFileSync(f.asar), f.original);
+  const dir = compileCacheRoot(p.dshHome);
+  const parent = { KEEP: 'yes' };
+  assert.deepEqual(compileCacheEnvironment(dir, parent), { KEEP: 'yes', NODE_COMPILE_CACHE: dir });
+  assert.deepEqual(parent, { KEEP: 'yes' });
+  for (const own of [{ NODE_COMPILE_CACHE: 'custom' }, { NODE_DISABLE_COMPILE_CACHE: '1' }]) {
+    assert.deepEqual(compileCacheEnvironment(dir, own), own);
+  }
+  assert.equal(fs.existsSync(dir), false);
+  assert.equal(fs.existsSync(p.manifestFile), false);
+});
+
+isolated('Windows launcher starts a fresh process with a scoped cache and forwards arguments', async (f, p, t) => {
+  if (process.platform !== 'win32') return t.skip('Windows launcher');
+  const exe = path.join(f.dir, 'DeepSeek Harness.exe');
+  const app = path.join(f.dir, 'resources', 'app');
+  const result = path.join(f.dir, 'launch-result.json');
+  const script = path.join(f.dir, 'inspect-launched.cjs');
+  fs.copyFileSync(process.execPath, exe);
+  put(path.join(app, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-desktop', version: '0.4.0-rc.1' }));
+  put(path.join(app, 'dsh', 'desktop-runtime.json'), JSON.stringify({ release: { version: '0.4.0-rc.1', nodeVersion: '24.22.3' } }));
+  put(path.join(app, 'dsh', 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'index.js'), '');
+  put(script, `const fs = require('node:fs');
+    const [out, ...args] = process.argv.slice(2);
+    const data = { args, env: process.env.NODE_COMPILE_CACHE, active: require('node:module').getCompileCacheDir?.(),
+      runAsNode: Boolean(process.env.ELECTRON_RUN_AS_NODE) };
+    fs.writeFileSync(out + '.tmp', JSON.stringify(data));
+    fs.renameSync(out + '.tmp', out);`);
+  const cli = fileURLToPath(new URL('../cli.mjs', import.meta.url));
+  const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
+  for (const key of Object.keys(env)) {
+    if (/^node_(compile_cache|disable_compile_cache|options)/i.test(key)) delete env[key];
+  }
+  const run = spawnSync(process.execPath, [cli, 'launch', exe, script, result, '--arg=with space'], {
+    env, encoding: 'utf8', timeout: 10000,
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(JSON.parse(run.stdout).compileCache, 'managed');
+  for (let i = 0; i < 100 && !fs.existsSync(result); i++) await delay(30);
+  const observed = JSON.parse(fs.readFileSync(result));
+  assert.deepEqual(observed.args, ['--arg=with space']);
+  assert.equal(observed.env, compileCacheRoot(p.dshHome));
+  if (Number(process.versions.node.split('.')[0]) >= 24) assert.ok(observed.active);
+  assert.equal(observed.runAsNode, false);
+  // Allow the detached child to flush Node's cache before fixture cleanup.
+  const { pid } = JSON.parse(run.stdout);
+  for (let i = 0; i < 100; i++) {
+    try { process.kill(pid, 0); } catch (err) { if (err.code === 'ESRCH') break; throw err; }
+    await delay(30);
+  }
+});
+
 const response = (body, status = 200) => ({ status, ok: status < 400, json: async () => body });
 isolated('DSH 0.4 unpacked app wins over stale ASAR; patch routes are blocked but cache remains manageable', async (f, p) => {
   const app = path.join(path.dirname(f.asar), 'app');
@@ -506,9 +572,15 @@ isolated('DSH 0.4 unpacked app wins over stale ASAR; patch routes are blocked bu
   const ui = settings(async () => response({ ok: true, ...inspectStatus() }));
   await ui.settle();
   assert.match(ui.text(), /当前 DSH 使用解包安装/);
+  assert.match(ui.text(), /检测到的旧补丁/);
+  assert.match(ui.text(), /旧版磁盘缓存/);
+  if (process.platform === "win32") assert.match(ui.text(), /Node 编译缓存未启用/);
   assert.equal(ui.button('应用优化').disabled, true);
   assert.equal(ui.button('无损还原').disabled, true);
   assert.equal(ui.button('清理缓存').disabled, false);
+  const active = settings(async () => response({ ok: true, ...inspectStatus(), nodeCompileCache: { active: true, managed: true } }));
+  await active.settle();
+  assert.match(active.text(), /Node 编译缓存已启用/);
 });
 isolated('F7 initial JSON, HTTP and network errors exit loading and retry only status', async () => {
   for (const [error, message] of [

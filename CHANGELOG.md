@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add an opt-in Windows launcher for unpacked DSH 0.4. It enables Node’s built-in V8 compile cache before the desktop Host starts, without modifying the application or the legacy backup manifest. Subsequent starts can reuse the cache.
+
 - Recognize unpacked DSH Desktop installations (including 0.4.0-rc.1). Leave the application files untouched and keep cache status and cleanup available; ASAR acceleration remains limited to supported packed builds.
 
 ## 1.0.4

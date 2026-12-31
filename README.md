@@ -22,6 +22,20 @@
 4. **零外部依赖、零构建、零遥测**：
    - 纯 Node.js 内置模块 + 宿主 `react`，代码完全明文可读，不联网、不读取任何凭据。
 
+## Windows：DSH 0.4 解包版启动加速
+
+先完全退出 DSH（应用菜单 → 退出），再从插件目录启动：
+
+```powershell
+node .\cli.mjs launch "C:\Path\To\DeepSeek Harness.exe"
+```
+
+这是一个独立入口，不会改变原快捷方式、宿主文件或旧备份清单。它在启动前为 DSH 设置 [Node/V8 编译缓存](https://nodejs.org/download/release/v24.16.0/docs/api/module.html#module-compile-cache)。首次启动建缓存可能更慢；正常退出后，后续用同一命令启动才会复用。设置页会显示当前宿主是否已启用 Node 编译缓存。若 DSH 已运行，先退出再试，单实例转发不会改变已有进程的环境。
+
+新缓存与旧版「清理缓存」分开，默认位于 `DSH_HOME/storages/.fastboot-node-cache`。要停用，恢复使用原启动方式；如需手动清掉这份缓存，先退出 DSH，只处理这个独立目录。已有 `NODE_COMPILE_CACHE` 或 `NODE_DISABLE_COMPILE_CACHE=1` 设置会保留。解包版的 ASAR 应用和还原仍不适用。
+
+复测：`node scripts/bench-unpacked.mjs "<桌面程序绝对路径>" 9 .`，同一隔离 Profile 交替启动实机 Desktop Host，计时至宿主通过认证并报告就绪；不包含渲染器、真实账户、第三方插件或首次建缓存。
+
 ## 备份、冲突与恢复
 
 - 应用和还原默认处理全部适用的 B 层项目。面板可逐项取消勾选。CLI 可使用 `node cli.mjs apply --only-b=env-billion-context-node`，多个 ID 用逗号隔开，ID 来自 `status` 的 `pluginPatches`。还原支持同一参数，`--only-b=none` 跳过 B 层。
@@ -30,6 +44,8 @@
 - 应用和还原需要额外空间暂存完整归档。中断后，在同一安装和数据目录再次执行应用或还原会先尝试回滚并报告 `FASTBOOT_RECOVERED`。检查 `status` 后再重试。若恢复文件冲突，请保留日志与副本，核对差异后再操作。
 
 ## 实测效果
+
+以下为旧版 ASAR 模式的数据，不代表 0.4 解包版。
 
 在 Windows 11 + 26 个已启用插件（66 个总 bundle）的真机冷启动基准下（完整杀进程冷启动，3–5 轮实测中位数对比）：
 
