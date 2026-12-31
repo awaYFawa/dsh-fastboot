@@ -58,6 +58,8 @@ window.__ModuleLoader__.load({
         pathsTitle: "环境与路径",
         dshHome: "DSH 目录",
         asarPath: "ASAR 路径",
+        unpackedPath: "解包目录",
+        unpackedHint: "当前 DSH 使用解包安装，ASAR 加速与还原不适用。仍可查看和清理缓存。",
         backupSha: "清单摘要 SHA-256",
         notFound: "未检测到",
         layerATitle: "核心 ASAR 等长补丁（Layer A）",
@@ -106,6 +108,8 @@ window.__ModuleLoader__.load({
         pathsTitle: "Environment & Paths",
         dshHome: "DSH Home",
         asarPath: "ASAR Path",
+        unpackedPath: "Unpacked app directory",
+        unpackedHint: "This DSH installation is unpacked. ASAR acceleration and revert do not apply. Cache status and cleanup are available.",
         backupSha: "Manifest SHA-256 record",
         notFound: "Not found",
         layerATitle: "Core ASAR Patches (Layer A)",
@@ -459,7 +463,7 @@ window.__ModuleLoader__.load({
                   {
                     type: "button",
                     className: "fb-btn fb-btn-primary",
-                    disabled: Boolean(busy),
+                    disabled: Boolean(busy) || !data.asarPath,
                     onClick: function () { runAction("/fastboot/apply", "apply"); },
                   },
                   busy === "apply" && showSpinner ? t.working : hasLegacy ? t.upgrade : t.apply
@@ -469,7 +473,7 @@ window.__ModuleLoader__.load({
                   {
                     type: "button",
                     className: "fb-btn fb-btn-danger",
-                    disabled: Boolean(busy) || !data.backupExists || !data.backupSha256,
+                    disabled: Boolean(busy) || !data.asarPath || !data.backupExists || !data.backupSha256,
                     onClick: function () { runAction("/fastboot/revert", "revert"); },
                   },
                   busy === "revert" && showSpinner ? t.working : t.revert
@@ -495,7 +499,7 @@ window.__ModuleLoader__.load({
                   },
                   t.refresh
                 ),
-                h("div", { className: "fb-hint" }, t.readonlyHint)
+                h("div", { className: "fb-hint" }, data.unpackedAppPath ? t.unpackedHint : t.readonlyHint)
               ),
               notice ? h("div", { className: "fb-banner fb-banner-ok" }, notice) : null,
               data && data.warnings && data.warnings.length
@@ -542,8 +546,8 @@ window.__ModuleLoader__.load({
                   { className: "fb-kv" },
                   h("span", { className: "fb-k" }, t.dshHome),
                   h("span", { className: "fb-v" }, data.dshHome || t.notFound),
-                  h("span", { className: "fb-k" }, t.asarPath),
-                  h("span", { className: "fb-v" }, data.asarPath || t.notFound),
+                  h("span", { className: "fb-k" }, data.unpackedAppPath ? t.unpackedPath : t.asarPath),
+                  h("span", { className: "fb-v" }, data.unpackedAppPath || data.asarPath || t.notFound),
                   h("span", { className: "fb-k" }, t.backupSha),
                   h("span", { className: "fb-v" }, data.backupSha256 || "—")
                 )
@@ -597,7 +601,7 @@ window.__ModuleLoader__.load({
                         type: "checkbox",
                         "aria-label": p.id,
                         checked: !excluded[p.id],
-                        disabled: Boolean(busy) || p.state === "not-applicable",
+                        disabled: Boolean(busy) || !data.asarPath || p.state === "not-applicable",
                         onChange: function (event) {
                           var skip = !event.target.checked;
                           setExcluded(function (prev) { return Object.assign({}, prev, { [p.id]: skip }); });

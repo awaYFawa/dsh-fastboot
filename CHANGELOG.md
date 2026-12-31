@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Recognize unpacked DSH Desktop installations (including 0.4.0-rc.1). Leave the application files untouched and keep cache status and cleanup available; ASAR acceleration remains limited to supported packed builds.
+
 ## 1.0.4
 
 - **F5 缓存隔离与写后失效**：将宿主环境、规范化 profile、安装锚点、版本与相对 `link:`/`file:` 目标状态纳入缓存指纹，隔离跨 profile 缓存；插件变更路径改用 `finally` 在变更完成后统一失效并保留回源原始异常，支持旧版补丁识别、升级与还原。

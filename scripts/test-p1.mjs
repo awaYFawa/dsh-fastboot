@@ -12,6 +12,7 @@ import { applyAll, clearCache, inspectStatus, revertAll, sha256File } from '../l
 import { ASAR_PATCHES, buildPluginPatches } from '../lib/patches.mjs';
 import { encodeManifest, padSameBytes, scan } from '../lib/archive.mjs';
 import { resolvePaths } from '../lib/paths.mjs';
+import { apply as registerRoutes } from '../index.js';
 
 const require = createRequire(import.meta.url);
 function runtime() {
@@ -458,6 +459,57 @@ function settings(fetch, lang = 'zh') {
 }
 
 const response = (body, status = 200) => ({ status, ok: status < 400, json: async () => body });
+isolated('DSH 0.4 unpacked app wins over stale ASAR; patch routes are blocked but cache remains manageable', async (f, p) => {
+  const app = path.join(path.dirname(f.asar), 'app');
+  const manifest = path.join(app, 'package.json');
+  const desktopManifest = JSON.stringify({ name: '@deepseek-ai/dsh-desktop', version: '0.4.0-rc.1' });
+  put(manifest, desktopManifest);
+  put(path.join(p.cacheDir, 'old.v8'), 'old');
+  const status = inspectStatus();
+  assert.equal(status.asarPath, null);
+  assert.equal(status.unpackedAppPath, fs.realpathSync.native(app));
+  assert.deepEqual(status.warnings, []);
+  assert.ok(status.patches.every(patch => patch.state === 'not-applicable'));
+  assert.equal(status.cache.fileCount, 1);
+  assert.throws(() => applyAll(), { code: 'ASAR_UNPACKED' });
+  assert.throws(() => revertAll(), { code: 'ASAR_UNPACKED' });
+  assert.deepEqual(fs.readFileSync(f.asar), f.original);
+  assert.equal(fs.readFileSync(manifest, 'utf8'), desktopManifest);
+  assert.equal(fs.existsSync(p.manifestFile), false);
+  fs.unlinkSync(f.asar);
+  assert.equal(inspectStatus().unpackedAppPath, status.unpackedAppPath);
+
+  const routes = new Map();
+  const web = { register(route) { assert.equal(route.auth, 'required'); routes.set(route.path, route.handler); } };
+  const scope = { get: name => name === 'webServer' ? web : undefined, effect() {} };
+  registerRoutes({ inject: (_, fn) => fn(scope) });
+  function invoke(name, principal) {
+    let code, payload;
+    routes.get('/fastboot/' + name)({ method: name === 'status' ? 'GET' : 'POST', resume() {} }, {
+      writeHead(value) { code = value; },
+      end(body) { payload = JSON.parse(body); },
+    }, principal && { principal: { kind: principal } });
+    return { statusCode: code, ...payload };
+  }
+  assert.equal(invoke('apply', 'guest').statusCode, 403);
+  assert.equal(invoke('clear-cache').statusCode, 403);
+  assert.equal(invoke('status', 'owner').unpackedAppPath, status.unpackedAppPath);
+  for (const op of ['apply', 'revert']) {
+    const result = invoke(op, 'owner');
+    assert.equal(result.statusCode, 409);
+    assert.equal(result.code, 'ASAR_UNPACKED');
+    assert.equal(result.ok, false);
+  }
+  const cleared = invoke('clear-cache', 'owner');
+  assert.equal(cleared.removedFiles, 1);
+  assert.equal(cleared.status.cache.fileCount, 0);
+  const ui = settings(async () => response({ ok: true, ...inspectStatus() }));
+  await ui.settle();
+  assert.match(ui.text(), /当前 DSH 使用解包安装/);
+  assert.equal(ui.button('应用优化').disabled, true);
+  assert.equal(ui.button('无损还原').disabled, true);
+  assert.equal(ui.button('清理缓存').disabled, false);
+});
 isolated('F7 initial JSON, HTTP and network errors exit loading and retry only status', async () => {
   for (const [error, message] of [
     [() => response({ ok: false, error: 'status unavailable' }), 'status unavailable'],

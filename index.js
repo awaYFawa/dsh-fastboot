@@ -43,7 +43,8 @@ function selectedPlugins(req) {
 
 function errorResponse(res, error) {
   const code = (error && error.code) || 'INTERNAL_ERROR';
-  const status = ['ASAR_LOCKED', 'FASTBOOT_BUSY', 'FASTBOOT_RECOVERED'].includes(code) ? 409 : code === 'ASAR_NOT_FOUND' || code === 'BACKUP_NOT_FOUND' ? 404 : 500;
+  const status = ['ASAR_LOCKED', 'ASAR_UNPACKED', 'FASTBOOT_BUSY', 'FASTBOOT_RECOVERED'].includes(code)
+    ? 409 : ['ASAR_NOT_FOUND', 'BACKUP_NOT_FOUND'].includes(code) ? 404 : 500;
   sendJson(res, status, {
     ok: false,
     code,
