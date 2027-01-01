@@ -120,6 +120,20 @@ function checkRouteAdmission(ctx, req, res, peer) {
 /**
  * @param {any} ctx
  */
+const DEFERRED_IDS = new Set(["dsh-bili-watch","dsh-context","dsh-mobile-plugin","@changfenhuang/dsh-genui","dsh-better-sidebar","billion-context","dsh-cost-meter","dshmarket","dsh-purge-community","dsh-synapse","dsh-whale-widget","dsh-meme","dsh-parallax","dsh-better-input","@michengai/dsh-skills-manager"]);
+function scheduleDeferred(scope) {
+  const loader = scope.get("loader");
+  if (!loader?.entries) return;
+  const timer = setTimeout(() => {
+    for (const entry of loader.entries()) {
+      if (!DEFERRED_IDS.has(entry.options?.id) && !DEFERRED_IDS.has(entry.options?.name)) continue;
+      if (entry.options?.disabled !== true) continue;
+      Promise.resolve(entry.update({ disabled: false })).catch(() => {});
+    }
+  }, 5000);
+  scope.effect(() => () => clearTimeout(timer));
+}
+
 export function apply(ctx) {
   try {
     ctx.inject(['webServer'], (scope) => {
@@ -197,6 +211,7 @@ export function apply(ctx) {
         },
       ];
 
+      scheduleDeferred(scope);
       const disposers = [];
       for (const route of routes) {
         try {
@@ -230,3 +245,4 @@ export function apply(ctx) {
     /* never block host startup */
   }
 }
+
